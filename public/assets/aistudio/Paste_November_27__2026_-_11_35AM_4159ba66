@@ -1,0 +1,1581 @@
+You're asking Gemini to build a complete AI stickman video production application, not merely a tool that generates a short animation. The idea is to turn it into a mini video-production studio: you enter a topic, and the application handles scripting, scene planning, character consistency, animation, voiceover, captions, sound effects, background music, rendering and exporting.
+
+The best approach is to give Gemini one comprehensive master prompt that instructs it to build the actual application, rather than simply describe how the application could be built.
+
+### 1\. The repository we have been using
+
+![Why 2D Animation is still unbeatable genre?](https://images.openai.com/static-rsc-4/dcCDIH48RJc6Mdqe-lh9cZw8yIXEK1yHsYmiGzKaY6YOKgOKn2kFva8K7RAloGyHsXfOd7WHLSMEAolSjMPQJUl5vusiItx4McB-z_33FWPoSMXpxOik-Y0xZKsHidCVnZ0jIubrfH53tUsS3uNsPm10EJBUYhBkjGPBaFprSC6xLBDF5dB7sjSQcG6JONCG?purpose=fullsize)
+
+### Stickman Video Director
+
+Open-source project
+
+Scene planning, animation, voiceover, captions and sound design.
+
+GitHub repository:
+
+[kaomei/stickman-video-director](https://github.com/kaomei/stickman-video-director?utm_source=chatgpt.com)
+
+Direct link to the skill file:
+
+[Read SKILL.md](https://github.com/kaomei/stickman-video-director/blob/main/skills/directing-stickman-videos/SKILL.md?utm_source=chatgpt.com)
+
+The repository contains a workflow for creating stickman videos with two approaches:
+
+* Model Engine (A) – video models create actual video clips.
+
+* Code Engine (B) – generated illustrations and assets are animated using code and rendered locally.
+
+Code Engine is particularly relevant because it aims to produce videos without relying on expensive video-generation credits for every scene. It still needs a working environment, image generation, audio and rendering capabilities. GitHub +1
+
+### 2\. The master prompt to give Gemini
+
+Copy everything inside the block below and paste it into Gemini.
+
+# PROJECT: BUILD A COMPLETE AI STICKMAN VIDEO PRODUCTION STUDIO
+
+## ROLE AND OBJECTIVE
+
+Act as a senior AI software engineer, full-stack developer, AI video production engineer, animation designer, UI/UX designer, audio engineer and automation architect.
+
+I want you to BUILD an actual, functional AI-powered stickman video production application. I do not want a tutorial, a concept, a mockup, a static dashboard, a landing page or a theoretical architecture.
+
+I want a working video-production software application that allows me to enter a topic, script, article, idea or educational concept and automatically turn it into a complete, professionally produced stickman animation video.
+
+The application should automate the entire production pipeline:
+
+Idea → Research → Script → Storyboard → Characters → Illustrations → Animation → Voiceover → Captions → Sound effects → Background music → Video editing → Rendering → Export.
+
+I want to minimize manual work as much as possible.
+
+I am not a professional video editor. The software should do most of the work for me.
+
+The application must be designed to produce videos suitable for YouTube, YouTube Shorts, TikTok, Instagram Reels and Facebook Reels.
+
+---
+
+# 1. PROJECT NAME
+
+Use the working name:
+
+STICKMAN AI STUDIO
+
+Create a modern, professional, memorable application design. The name may later be changed.
+
+The application should look and function like a genuine video production studio rather than a basic AI chatbot.
+
+---
+
+# 2. MAIN OBJECTIVE
+
+The primary purpose of this software is to create visually engaging, well-narrated, properly animated stickman videos with consistent characters, synchronized narration, subtitles, music, sound effects and professional editing.
+
+The system must support:
+
+- Educational videos.
+- Electronics and engineering videos.
+- Science videos.
+- Technology explainers.
+- Business videos.
+- Motivational videos.
+- Storytelling.
+- Psychology.
+- Historical explanations.
+- Tutorials.
+- Documentaries.
+- Short-form videos.
+- Long-form YouTube videos.
+- Animated advertisements.
+- Social media content.
+- Explainer videos.
+
+The application must not be restricted to one niche.
+
+---
+
+# 3. USE THE FOLLOWING OPEN-SOURCE PROJECT AS A REFERENCE
+
+Study this GitHub repository before designing or implementing the animation pipeline.
+
+Repository:
+
+https://github.com/kaomei/stickman-video-director
+
+Skill file:
+
+https://github.com/kaomei/stickman-video-director/blob/main/skills/directing-stickman-videos/SKILL.md
+
+Installation command:
+
+npx skills add kaomei/stickman-video-director --skill directing-stickman-videos
+
+Understand its structure, workflow, visual styles, references, scene planning, animation techniques, rendering methods and audio workflow.
+
+Use it as a technical and creative reference.
+
+Do not merely copy the repository or create a superficial interface that links to it.
+
+Build a standalone application that integrates, adapts, extends or implements compatible ideas from its workflow where technically and legally appropriate.
+
+Respect the repository's MIT license and preserve appropriate notices if code or substantial portions are reused.
+
+Investigate the repository's actual files, scripts, dependencies, renderer, workflow and capabilities before deciding what to reuse.
+
+Do not assume that the repository is automatically a complete standalone application or that every feature can be used without configuring its dependencies.
+
+If direct integration is impossible, implement a comparable pipeline independently.
+
+---
+
+# 4. APPLICATION MODES
+
+Create two primary production modes.
+
+## MODE A: AI VIDEO MODEL MODE
+
+This mode is designed for videos generated through actual AI video-generation models.
+
+It should:
+
+1. Develop the video concept.
+2. Write the script.
+3. Break the script into scenes.
+4. Generate scene descriptions.
+5. Generate image or video prompts.
+6. Maintain character references.
+7. Generate or import video clips using supported providers.
+8. Generate voiceover.
+9. Generate captions.
+10. Add sound effects and music.
+11. Assemble and render the video.
+
+Support configurable video providers.
+
+Do not hardcode a provider in a way that prevents changing it.
+
+Providers should be connected through modular adapters.
+
+If an API is unavailable, the system should explain what is missing and offer another supported workflow.
+
+Do not pretend a video-generation API has been connected when it has not.
+
+## MODE B: CODE ENGINE
+
+This is the most important mode.
+
+Build a powerful code-based animation engine that can create videos without depending on paid video-generation models for every scene.
+
+The engine should be capable of:
+
+- Generating illustrations and characters.
+- Creating reusable character assets.
+- Creating backgrounds.
+- Creating props.
+- Creating scene compositions.
+- Animating characters.
+- Animating objects.
+- Animating text.
+- Creating transitions.
+- Controlling camera movement.
+- Synchronizing animation with narration.
+- Rendering complete videos.
+- Generating captions.
+- Adding audio.
+- Exporting finished video files.
+
+The system must use real animation, not simply display static images with repeated zooming.
+
+Create meaningful animation based on the narrative.
+
+Examples:
+
+- A stickman walking.
+- Running.
+- Jumping.
+- Sitting.
+- Standing.
+- Turning.
+- Looking at objects.
+- Pointing.
+- Raising hands.
+- Waving.
+- Thinking.
+- Expressing confusion.
+- Expressing surprise.
+- Demonstrating something.
+- Holding tools.
+- Using devices.
+- Writing on a board.
+- Interacting with other characters.
+- Picking up objects.
+- Dropping objects.
+- Moving objects.
+- Opening doors.
+- Climbing.
+- Falling.
+- Gesturing while speaking.
+- Showing reactions.
+- Demonstrating cause and effect.
+
+Motion should be driven by the scene, script and narration.
+
+Use layered assets and an animation timeline.
+
+Where possible, support:
+
+- SVG animation.
+- Canvas animation.
+- WebGL where justified.
+- Python-based rendering.
+- FFmpeg.
+- Remotion or equivalent.
+- Motion graphics systems.
+- Vector-based character animation.
+- Keyframes.
+- Procedural animation.
+- Scene composition.
+
+Select the best combination of technologies rather than using every technology unnecessarily.
+
+The video renderer must render actual frames and produce real video files.
+
+---
+
+# 5. TECHNICAL ARCHITECTURE
+
+First inspect the environment and available resources.
+
+Determine whether this application should be implemented as:
+
+- A web application.
+- A locally installed desktop application.
+- A hybrid application.
+
+Prefer a web application that can be used from both mobile and desktop, with a backend rendering worker capable of producing videos.
+
+If the environment supports it, make the application deployable.
+
+Use a practical architecture such as:
+
+Frontend:
+- React.
+- TypeScript.
+- Modern responsive UI.
+- Professional component architecture.
+- Mobile-friendly interface.
+
+Backend:
+- Python FastAPI or another appropriate backend.
+- Secure API architecture.
+- Job queues for long-running rendering tasks.
+- Task status and progress tracking.
+- File management.
+
+Database:
+- PostgreSQL or an appropriate database.
+
+Storage:
+- Local storage for development.
+- Configurable cloud storage for production.
+
+Rendering:
+- FFmpeg.
+- A frame-based animation engine.
+- A timeline compositor.
+- An appropriate rendering library.
+
+AI providers:
+- Modular image generation.
+- Modular text generation.
+- Modular speech generation.
+- Optional video-generation APIs.
+
+Do not lock the system into one AI provider.
+
+Create an abstraction layer for AI providers.
+
+The system should allow future providers to be added without rebuilding the entire application.
+
+If these technologies are unsuitable for the available environment, explain why and choose an alternative.
+
+---
+
+# 6. COMPLETE VIDEO PRODUCTION WORKFLOW
+
+Build the workflow below.
+
+## STEP 1: CREATE A PROJECT
+
+The user should be able to:
+
+- Create a new project.
+- Name the project.
+- Enter a topic.
+- Paste an article.
+- Paste a script.
+- Upload documents.
+- Provide a URL where supported.
+- Describe the target audience.
+- Specify the video objective.
+
+The application should accept inputs such as:
+
+"Explain how an LED resistor protects an LED."
+
+Or:
+
+"Create a 60-second video explaining how a solar panel works."
+
+Or:
+
+"Turn this article into an engaging 5-minute animated stickman video."
+
+---
+
+## STEP 2: VIDEO SETTINGS
+
+Allow users to configure:
+
+Video duration:
+- 15 seconds.
+- 30 seconds.
+- 60 seconds.
+- 90 seconds.
+- 2 minutes.
+- 3 minutes.
+- 5 minutes.
+- 10 minutes.
+- Custom duration.
+
+Video orientation:
+- 9:16 vertical.
+- 16:9 landscape.
+- 1:1 square.
+
+Resolution:
+- 480p.
+- 720p.
+- 1080p.
+- Higher resolutions if the hardware supports them.
+
+Frame rate:
+- 24 FPS.
+- 25 FPS.
+- 30 FPS.
+- 60 FPS where supported.
+
+Target platform:
+- YouTube Shorts.
+- TikTok.
+- Instagram Reels.
+- Facebook Reels.
+- YouTube.
+- General export.
+
+Narration language:
+- English.
+- French.
+- Other supported languages.
+
+Voice:
+- Male.
+- Female.
+- Neutral.
+- Multiple selectable voices.
+- Voice style presets.
+
+Narration style:
+- Educational.
+- Energetic.
+- Friendly.
+- Professional.
+- Storytelling.
+- Dramatic.
+- Calm.
+- Humorous.
+- Conversational.
+
+Visual style:
+- Minimal Line Art.
+- Classic Black and White.
+- Colorful Hand-Drawn.
+- Modern Pop.
+- Retro Cartoon.
+- Cozy Storytelling.
+- Historical Cartoon.
+- Pixel Art.
+- Comic Book.
+- Educational Diagram.
+- Custom style.
+
+Music:
+- None.
+- Calm.
+- Inspirational.
+- Energetic.
+- Dramatic.
+- Technology.
+- Cinematic.
+- Ambient.
+
+Caption settings:
+- Automatic captions.
+- Caption style.
+- Caption position.
+- Font size.
+- Color.
+- Highlighted keywords.
+- Word-by-word captions.
+- Sentence-based captions.
+
+---
+
+# 7. SCRIPT GENERATION
+
+Build an intelligent script-writing system.
+
+The AI should:
+
+- Research the topic where appropriate.
+- Identify the audience.
+- Simplify complex concepts.
+- Avoid unnecessary jargon.
+- Use a compelling opening.
+- Introduce curiosity.
+- Build the explanation progressively.
+- Use examples.
+- Use visual analogies.
+- Create a satisfying ending.
+- Include a call to action where appropriate.
+
+For short-form videos, prioritize retention.
+
+The script must not be unnecessarily long.
+
+It must fit the requested duration.
+
+Estimate narration duration based on speaking speed and pauses.
+
+Create a structured script with:
+
+- Hook.
+- Main explanation.
+- Supporting examples.
+- Visual opportunities.
+- Closing.
+- Call to action.
+
+The user must be able to edit the script before rendering.
+
+Provide a script editor.
+
+Do not automatically approve scripts on behalf of the user unless the user chooses an automation setting.
+
+---
+
+# 8. STORYBOARD AND SCENE PLANNING
+
+Automatically divide the script into scenes.
+
+Each scene must include:
+
+- Scene number.
+- Scene duration.
+- Narration.
+- Captions.
+- Character actions.
+- Character emotions.
+- Background.
+- Props.
+- Visual metaphor.
+- Animation instructions.
+- Camera direction.
+- Transition.
+- Sound effects.
+- Music cues.
+
+Scene duration must be determined by the narration and visual complexity.
+
+Do not create arbitrary scene durations that do not match the audio.
+
+Each scene should have a meaningful visual purpose.
+
+Create a storyboard preview before production.
+
+Allow the user to:
+
+- Edit scenes.
+- Rearrange scenes.
+- Delete scenes.
+- Add scenes.
+- Regenerate a scene.
+- Change a scene's visual style.
+- Change character actions.
+- Change narration.
+
+---
+
+# 9. CHARACTER CREATION AND CONSISTENCY
+
+Build a character studio.
+
+The user should be able to create a permanent stickman character.
+
+The character should have:
+
+- Name.
+- Head shape.
+- Eyes.
+- Eyebrows.
+- Mouth.
+- Hair.
+- Body.
+- Arms.
+- Legs.
+- Clothing.
+- Accessories.
+- Color palette.
+- Personality.
+- Voice.
+- Character reference images.
+
+Create character reference sheets.
+
+Support:
+
+- Front view.
+- Side view.
+- Three-quarter view.
+- Back view.
+- Standing.
+- Walking.
+- Running.
+- Sitting.
+- Talking.
+- Pointing.
+- Thinking.
+- Surprised.
+- Happy.
+- Sad.
+- Angry.
+- Confused.
+- Excited.
+
+Maintain character consistency across scenes and across projects.
+
+Do not randomly change the character's head, proportions, clothing or defining features between scenes.
+
+Create a character library.
+
+The user should be able to reuse saved characters.
+
+Allow multiple characters per video.
+
+The user should be able to lock character appearance to prevent accidental changes.
+
+Use reference images where supported.
+
+---
+
+# 10. VISUAL ASSET GENERATION
+
+Generate the assets required for each scene.
+
+Assets may include:
+
+- Stickman characters.
+- Backgrounds.
+- Objects.
+- Buildings.
+- Rooms.
+- Vehicles.
+- Machines.
+- Tools.
+- Electronics.
+- Diagrams.
+- Charts.
+- Icons.
+- Symbols.
+- Text.
+- Illustrations.
+
+Assets must be relevant to the narration.
+
+For educational videos, prioritize clarity and accuracy.
+
+For engineering videos, make diagrams and electrical or mechanical representations technically accurate.
+
+Avoid random decorative objects.
+
+Avoid visual clutter.
+
+Avoid repeating the same static composition in every scene.
+
+Generate assets in reusable layers whenever possible.
+
+Where appropriate, separate:
+
+- Background.
+- Character.
+- Props.
+- Foreground.
+- Text.
+- Effects.
+
+Use vector assets when suitable for precise animation.
+
+Use raster images where detailed illustration is more appropriate.
+
+---
+
+# 11. ANIMATION ENGINE
+
+Build a genuine animation engine.
+
+Do not produce a slideshow disguised as animation.
+
+The engine must support:
+
+- Keyframes.
+- Position.
+- Rotation.
+- Scale.
+- Opacity.
+- Path movement.
+- Arm movement.
+- Leg movement.
+- Head movement.
+- Facial expressions.
+- Body movement.
+- Object movement.
+- Camera movement.
+- Scene transitions.
+- Timing.
+- Easing.
+- Layer control.
+
+Implement reusable animation presets.
+
+Examples:
+
+- Walk cycle.
+- Run cycle.
+- Idle animation.
+- Talking gestures.
+- Pointing.
+- Hand waving.
+- Jump.
+- Fall.
+- Shock.
+- Thinking.
+- Laughing.
+- Object reveal.
+- Diagram reveal.
+- Text reveal.
+- Highlight.
+- Arrow animation.
+- Exploding visual.
+- Zoom into object.
+- Camera pan.
+- Camera tracking.
+- Shake.
+- Fade.
+- Slide transition.
+
+Animations must be context-sensitive.
+
+Do not use the same zoom animation repeatedly to compensate for a lack of animation.
+
+Characters must interact with their environment when the scene requires interaction.
+
+Implement animation through an editable timeline.
+
+The system should have a scene timeline with:
+
+- Visual layers.
+- Character tracks.
+- Audio tracks.
+- Caption tracks.
+- Effects tracks.
+- Keyframes.
+- Scene duration.
+
+---
+
+# 12. AI VOICEOVER
+
+Build a complete voice generation and audio management system.
+
+The application must generate narration from the approved script.
+
+The system should support multiple speech providers.
+
+Providers should be configurable and replaceable.
+
+Explore available free-tier options before choosing a default.
+
+Never assume a free tier will remain free.
+
+Do not hardcode provider API keys.
+
+Use secure credential handling.
+
+Never expose secret keys in frontend code.
+
+Allow the user to:
+
+- Select a voice.
+- Preview voices.
+- Choose an accent where available.
+- Adjust speaking speed.
+- Adjust pitch where supported.
+- Adjust emotional delivery.
+- Generate narration.
+- Regenerate narration.
+- Generate audio for an individual scene.
+- Generate audio for the full script.
+- Upload recorded audio.
+- Replace a scene's audio.
+- Download narration.
+
+Narration must sound natural.
+
+Avoid robotic delivery.
+
+Avoid unnecessary pauses.
+
+Use proper pronunciation of technical terms.
+
+Support pronunciation dictionaries or pronunciation corrections where practical.
+
+Use consistent voice settings throughout the video.
+
+---
+
+# 13. AUDIO SYNCHRONIZATION
+
+The animation must be synchronized with narration.
+
+Use the audio waveform, timestamps, word timing or other appropriate alignment techniques.
+
+Where available, use speech alignment to estimate:
+
+- Word start.
+- Word end.
+- Sentence start.
+- Sentence end.
+- Scene timing.
+
+Characters should move at appropriate moments.
+
+Visual elements should appear when their corresponding words or concepts are spoken.
+
+Do not show important visuals too early or too late.
+
+Synchronize transitions with narration.
+
+Synchronize sound effects with actions.
+
+---
+
+# 14. AUTOMATIC CAPTIONS
+
+Generate captions automatically.
+
+Use speech timing where available.
+
+Captions must:
+
+- Match narration.
+- Be synchronized.
+- Be readable on mobile.
+- Avoid covering important visuals.
+- Stay within safe margins.
+- Avoid excessive text.
+- Use appropriate font sizes.
+- Support multiple caption styles.
+
+Create caption presets:
+
+1. Minimal white captions.
+2. White captions with black outline.
+3. Word highlighting.
+4. Animated captions.
+5. Bold educational captions.
+6. Subtitle-style captions.
+7. Custom captions.
+
+Allow captions to be edited.
+
+Allow captions to be exported as:
+
+- SRT.
+- VTT.
+- Embedded captions.
+
+---
+
+# 15. SOUND EFFECTS
+
+Automatically identify moments that require sound effects.
+
+Examples:
+
+- Pop.
+- Whoosh.
+- Click.
+- Ding.
+- Impact.
+- Explosion.
+- Electrical sound.
+- Machine sound.
+- Footsteps.
+- Door.
+- Falling.
+- Transition.
+- Reveal.
+
+Sound effects must be appropriate.
+
+Do not overload the video with sounds.
+
+Use licensed, public-domain or generated audio with appropriate rights.
+
+Track the source and licensing information of imported audio.
+
+Allow sound effects to be:
+
+- Added.
+- Removed.
+- Replaced.
+- Adjusted.
+- Positioned on the timeline.
+- Volume-controlled.
+
+---
+
+# 16. BACKGROUND MUSIC
+
+Automatically choose music that matches the mood.
+
+Music should remain lower than narration.
+
+Implement audio mixing.
+
+Support:
+
+- Volume control.
+- Fade-in.
+- Fade-out.
+- Ducking.
+- Looping.
+- Music replacement.
+- Audio timeline.
+
+When narration is playing, automatically lower music volume.
+
+Avoid clipping.
+
+Avoid distortion.
+
+Use music with suitable licensing.
+
+Track audio licensing.
+
+Allow the user to export without music.
+
+---
+
+# 17. VIDEO EDITOR
+
+Build an integrated video editing interface.
+
+It should include:
+
+- Video preview.
+- Timeline.
+- Scene list.
+- Script.
+- Narration.
+- Captions.
+- Character layers.
+- Visual layers.
+- Music.
+- Sound effects.
+- Transitions.
+- Rendering controls.
+
+Allow users to:
+
+- Play.
+- Pause.
+- Scrub.
+- Preview.
+- Edit.
+- Rearrange.
+- Trim.
+- Replace.
+- Delete.
+- Regenerate.
+
+Provide an easy editing mode for beginners.
+
+Provide an advanced mode for more control.
+
+Do not make the interface unnecessarily complicated.
+
+---
+
+# 18. VIDEO RENDERING AND EXPORT
+
+Render complete videos.
+
+The output must be a real video file.
+
+Use an appropriate rendering system.
+
+Prefer reliable rendering tools such as FFmpeg or a suitable animation-rendering framework.
+
+Support:
+
+- MP4.
+- H.264.
+- AAC.
+- 720p.
+- 1080p.
+- 9:16.
+- 16:9.
+- 1:1.
+- 24 FPS.
+- 25 FPS.
+- 30 FPS.
+- 60 FPS where supported.
+
+Generate:
+
+- Final video.
+- Thumbnail.
+- Captions.
+- Narration audio.
+- Project file.
+- Scene assets where appropriate.
+
+The rendering process must have:
+
+- Progress indicator.
+- Job status.
+- Estimated progress.
+- Error handling.
+- Retry mechanism.
+- Cancellation.
+- Rendering logs.
+- Output preview.
+- Download button.
+
+Do not falsely report that rendering has finished.
+
+Verify the final file exists.
+
+Verify the video can be opened.
+
+Verify the resolution and duration.
+
+Where possible, inspect the rendered frames and audio.
+
+---
+
+# 19. VIDEO QUALITY ASSURANCE
+
+Create an automated video quality assurance system.
+
+Check:
+
+- Missing assets.
+- Missing audio.
+- Audio synchronization.
+- Caption synchronization.
+- Scene duration.
+- Character consistency.
+- Rendering failures.
+- Empty scenes.
+- Black frames.
+- Frozen frames.
+- Unexpected image scaling.
+- Cropped characters.
+- Cropped captions.
+- Incorrect aspect ratio.
+- Low-resolution assets.
+- Audio clipping.
+- Audio silence.
+- Excessively loud music.
+- Missing transitions.
+- Repeated visual scenes.
+- Inappropriate animation.
+- Visual clutter.
+- Incorrect text.
+
+Generate a QA report.
+
+Do not mark the video as complete until basic checks pass.
+
+If the output fails, identify the issue and repair the affected scene or component automatically where possible.
+
+---
+
+# 20. THUMBNAIL GENERATION
+
+Automatically generate a thumbnail.
+
+The thumbnail must:
+
+- Be visually engaging.
+- Be readable.
+- Have a clear subject.
+- Match the video's style.
+- Avoid excessive text.
+- Be suitable for the target platform.
+
+Allow the user to regenerate thumbnails.
+
+Provide multiple thumbnail options.
+
+---
+
+# 21. PROJECT MANAGEMENT
+
+Create a project dashboard.
+
+Features:
+
+- New project.
+- Saved projects.
+- Recent projects.
+- Project thumbnails.
+- Project status.
+- Rendering status.
+- Project duplication.
+- Project deletion.
+- Project export.
+- Asset library.
+- Character library.
+- Voice library.
+- Music library.
+- Templates.
+
+Save project progress automatically.
+
+Allow production to resume after interruption.
+
+Do not lose the project if the browser closes or the rendering process fails.
+
+---
+
+# 22. AUTOMATION LEVELS
+
+Create three automation levels.
+
+## MANUAL
+
+The user reviews and approves:
+
+- Script.
+- Storyboard.
+- Characters.
+- Audio.
+- Scenes.
+- Rendering.
+
+## SEMI-AUTOMATIC
+
+The AI produces the script, storyboard, assets, narration and preview.
+
+The user approves the preview before final rendering.
+
+## FULL AUTOMATION
+
+The user provides a topic.
+
+The application automatically:
+
+1. Researches the topic where necessary.
+2. Writes the script.
+3. Creates scenes.
+4. Creates visuals.
+5. Creates animation.
+6. Generates narration.
+7. Generates captions.
+8. Adds sound effects.
+9. Adds music.
+10. Mixes audio.
+11. Renders the video.
+12. Performs QA.
+13. Generates a thumbnail.
+14. Prepares a publishing package.
+
+The user should be able to choose how much control they want.
+
+Full automation must still allow the user to stop, revise or cancel.
+
+---
+
+# 23. VIDEO PRODUCTION PRESETS
+
+Create production presets.
+
+Examples:
+
+### EDUCATIONAL SHORT
+
+- 30–60 seconds.
+- 9:16.
+- Fast pacing.
+- Strong opening.
+- Simple visuals.
+- Clear narration.
+- Mobile captions.
+
+### ENGINEERING EXPLAINER
+
+- 30–90 seconds.
+- Accurate diagrams.
+- Technical illustrations.
+- Clear narration.
+- Demonstration scenes.
+- Minimal distractions.
+
+### STORYTELLING
+
+- 1–5 minutes.
+- Multiple characters.
+- Story progression.
+- Emotional expressions.
+- Cinematic scene composition.
+
+### LONG-FORM EXPLAINER
+
+- 5–15 minutes or longer.
+- More detailed scenes.
+- Chapters.
+- Continuous narration.
+- More detailed illustrations.
+- Structured storytelling.
+
+### ADVERTISEMENT
+
+- 15–60 seconds.
+- Product-focused.
+- Strong opening.
+- Benefits.
+- Demonstration.
+- Call to action.
+
+Allow custom presets.
+
+---
+
+# 24. HARDWARE AND SOFTWARE MANAGEMENT
+
+Create a production environment diagnostics system.
+
+Check the available hardware and software.
+
+Hardware diagnostics should examine where possible:
+
+- CPU.
+- RAM.
+- GPU.
+- GPU memory.
+- Storage.
+- Available disk space.
+- Rendering capability.
+- Hardware acceleration.
+
+Software diagnostics should examine:
+
+- Operating system.
+- Python.
+- Node.js.
+- FFmpeg.
+- Image-generation tools.
+- Rendering tools.
+- Audio tools.
+- Required dependencies.
+
+Provide a setup assistant.
+
+Explain whether the system is capable of:
+
+- Basic animation.
+- 720p rendering.
+- 1080p rendering.
+- Longer videos.
+- AI image generation.
+- AI voice generation.
+- GPU-accelerated rendering.
+
+If the user has insufficient hardware, offer a hybrid or cloud-based workflow.
+
+Do not require expensive hardware unnecessarily.
+
+Make the application suitable for users who may only have a basic computer or smartphone.
+
+---
+
+# 25. COST MANAGEMENT
+
+I want this project to be as economical as possible.
+
+Prioritize:
+
+- Open-source software.
+- Free-tier services where legitimately available.
+- Local rendering.
+- Reusable assets.
+- Cached generated assets.
+- Efficient rendering.
+- Low-cost audio generation.
+- Low-cost image generation.
+
+Create a cost estimator.
+
+Estimate the cost of:
+
+- Image generation.
+- Video generation.
+- Speech generation.
+- Storage.
+- Rendering.
+- API usage.
+
+Show the user which services are free, which are paid, and which have limitations.
+
+Do not use paid APIs without explicit approval.
+
+Do not automatically purchase subscriptions.
+
+Do not silently incur costs.
+
+Provide a cost-saving mode.
+
+---
+
+# 26. SECURITY
+
+Implement strong security practices.
+
+- Do not expose API keys.
+- Use backend-only secrets.
+- Validate uploads.
+- Validate file types.
+- Limit file sizes.
+- Secure user authentication.
+- Protect project data.
+- Implement access controls.
+- Protect against injection.
+- Protect against malicious files.
+- Use secure storage.
+- Avoid leaking credentials in logs.
+- Use appropriate database security.
+- Use secure environment variables.
+- Separate development and production configuration.
+
+If the application supports multiple users, users must not be able to access other users' projects or assets without authorization.
+
+---
+
+# 27. UI/UX DESIGN
+
+The application must have a professional interface.
+
+Design a production studio.
+
+Main navigation:
+
+- Dashboard.
+- New Video.
+- Projects.
+- Characters.
+- Assets.
+- Audio Library.
+- Templates.
+- Settings.
+
+New Video workflow:
+
+1. Enter topic.
+2. Select video format.
+3. Select duration.
+4. Select style.
+5. Select character.
+6. Select voice.
+7. Select automation mode.
+8. Generate.
+
+Studio layout:
+
+- Preview canvas.
+- Timeline.
+- Scene panel.
+- Script panel.
+- Audio panel.
+- Character panel.
+- Assets panel.
+- Export controls.
+
+Use a clean modern interface.
+
+Support dark mode and light mode.
+
+Make it responsive.
+
+Prioritize mobile usability.
+
+The interface should not require refreshing pages to load tabs, scenes or panels.
+
+Use proper loading indicators.
+
+Use error messages.
+
+Use progress indicators.
+
+Use a simple workflow for beginners.
+
+---
+
+# 28. DEVELOPMENT APPROACH
+
+Do not build everything as a fake prototype.
+
+Do not create buttons that do nothing.
+
+Do not simulate rendering with a fake progress bar.
+
+Do not use placeholder videos to claim the application works.
+
+Do not pretend an AI provider is connected.
+
+Do not create an interface that has no functioning backend.
+
+Build the real application incrementally.
+
+First inspect the environment, repository and available development tools.
+
+Then produce a brief architecture plan.
+
+Immediately proceed to implementation without waiting for me to approve the architecture, unless you need access to a resource, account, API key or paid service.
+
+Implement the core application first.
+
+Prioritize these features:
+
+PHASE 1:
+- Project dashboard.
+- New project.
+- Script generation.
+- Scene planning.
+- Character system.
+- Visual asset generation.
+- Animation engine.
+- Voiceover.
+- Captions.
+- Audio mixing.
+- Video rendering.
+- Video export.
+
+PHASE 2:
+- Timeline editing.
+- Scene regeneration.
+- Advanced animation.
+- Audio synchronization.
+- QA.
+- Thumbnails.
+
+PHASE 3:
+- Video model integration.
+- Advanced character animation.
+- More visual styles.
+- Advanced editing.
+- Cloud rendering.
+- Publishing integrations.
+
+Do not spend excessive time designing a landing page while the video engine remains unfinished.
+
+Build the production engine first.
+
+---
+
+# 29. TESTING
+
+Test the application using a real example.
+
+Create this test video:
+
+Topic: Why an LED Needs a Resistor.
+
+Format: 9:16 vertical.
+
+Duration: Approximately 30–40 seconds.
+
+Style: B1 Minimal Line Art.
+
+Character: A consistent original stickman presenter.
+
+Narration: Friendly, energetic, clear English male voice.
+
+Captions: Mobile-readable.
+
+Music: Subtle technology-themed background music.
+
+Sound effects: Appropriate electrical and visual effects.
+
+Scenes:
+
+1. Hook: Show a stickman connecting an LED directly to a power supply, followed by a visual warning.
+2. Explain that excessive current can damage the LED.
+3. Introduce the resistor.
+4. Demonstrate the resistor connected in series with the LED.
+5. Explain current limitation using a visual analogy.
+6. End with a memorable lesson and call to action.
+
+Use a technically accurate circuit diagram.
+
+Do not depict the resistor in an incorrect position.
+
+Render a real test video.
+
+Inspect the video.
+
+Check the captions.
+
+Check the audio.
+
+Check the animation.
+
+Check the file.
+
+Identify and fix quality problems.
+
+Do not declare success merely because the application compiles.
+
+---
+
+# 30. FINAL DELIVERABLES
+
+I expect you to deliver a working application, not a written proposal.
+
+Provide:
+
+1. The actual source code.
+2. The complete application.
+3. The backend.
+4. The frontend.
+5. The animation engine.
+6. The rendering engine.
+7. The audio pipeline.
+8. The caption pipeline.
+9. The database configuration where necessary.
+10. A setup guide.
+11. A user guide.
+12. A list of dependencies.
+13. Instructions for launching the application.
+14. Instructions for using the application from a phone.
+15. Instructions for generating the first video.
+16. A clear explanation of any services that require API keys.
+17. A clear explanation of costs and free options.
+18. A real test video.
+19. A QA report for the test video.
+20. A list of remaining limitations.
+
+If you can create and run the application in the current environment, do so.
+
+If you can deploy it, prepare deployment.
+
+If deployment requires credentials, ask only for the necessary credentials and never expose them in the source code.
+
+If you cannot perform a task due to an actual limitation, explain the limitation and implement the best available alternative.
+
+My goal is to have a reliable AI video production studio that I can use repeatedly, where I enter an idea and the application does most of the work of creating a professional stickman video.
+
+START BY INSPECTING THE REPOSITORY AND THE AVAILABLE ENVIRONMENT. THEN BUILD THE APPLICATION.
+
+### 3\. What I recommend Gemini builds first
+
+I wouldn't want Gemini to attempt all 30 sections in one giant coding step. The prompt above gives it the full vision, but the actual software should be developed in stages.
+
+![Our Work | AI Development Portfolio & Products | AI Makers](https://images.openai.com/static-rsc-4/Uw_mWvxPigh3xEdpGQhApa4Eo2MkQNxs_-pBhilw2L065cX1yipYitlN-B4Ihstn60tgUChCxFfK2cXJPxPBufDhTK9tmK4GKJUigtcXfGQAi4MBPLpIz4Nkd4vwepBAe6UM2ON4mab9uMOQXgjhTqgu-2xx0xp4UeFV5GDRv8sWgOcDFxWkbkMkI8Q9Vdy9?purpose=fullsize)
+
+### Stage 1 — The studio
+
+Project dashboard, topic input, script editor, settings, storyboard and preview interface.
+
+![Stickman Character Poses Collection Simple Human Actions and Gestures Vector Illustration](https://images.openai.com/static-rsc-4/3qf4yUiCqD-ybNR3AqYX5qi4ohJzNrWgHUfEtV1BiVsfGbuWIEG8zkeULGF7JhSfcpG16NxUS3J-aV2KvVHBSg2YComit_T3jzJZz-PBgF8JGsoeqy145Ol4ei8eMe-ALmWUEmTCXsgmjAmlVC6muM_DGgFudgqR47j8m8Bpzc4oDYHSOvNPLEcX7xeZnsyN?purpose=fullsize)
+
+### Stage 2 — The animation engine
+
+Characters, movement, expressions, objects, backgrounds, keyframes and scene transitions.
+
+![Revoicely · All-in-One Video Translator](https://images.openai.com/static-rsc-4/DgMfevNHBTH3hYpnbGRJbtC3-mwLYhX-smHkaS2F6C1V9DW2kJuXgs_iXTqy5fyRO47hHY5jsHAgQSusVELvLFUYKEf8a6Dsu9lj-_WpPLVO5iGrrB1M5iobYjvPklmM0kvW1gEh0_-T3NOJOvIdBUkcV-UK074DsrhELQRBsG750-WRJ1jSHrcwfgkeJ0Kz?purpose=fullsize)
+
+### Stage 3 — The audio engine
+
+Voice generation, narration alignment, captions, sound effects, music and mixing.
+
+![AEVA CINEGEN | AI Production Suite](https://images.openai.com/static-rsc-4/4PITu4o5CZFGEpr7Zq2pYaC8Iprt871Ai-Uc2I6sSSfsUxKgWgcxHL6hBa0vq-e41eGllG1mHe0VUIrGaUxi5-JWh2PcdWL1wtCIEbuOrhuAmg1s_vi7XeLLLIeGaR6xObyDUQdhZGvYYyib0CMBSDiDBnQxLqSp4lMiqZBFA-iBvXk9WUmk-B4dN3uvk1Xl?purpose=fullsize)
+
+### Stage 4 — The rendering engine
+
+Actual MP4 production, rendering progress, export, quality checks and file downloads.
+
+The most important thing is Stage 2 and Stage 4.
+
+A beautiful interface without a genuine animation and rendering engine would be a waste of time. Gemini must build the actual mechanism that creates the video.
+
+### 4\. The software and hardware it should use
+
+This is the stack I would encourage Gemini to investigate and implement, rather than allowing it to randomly choose dozens of unnecessary tools.
+
+| Component             | Recommended technology                           |
+| --------------------- | ------------------------------------------------ |
+| Application interface | React + TypeScript                               |
+| Backend               | Python + FastAPI                                 |
+| Video rendering       | FFmpeg                                           |
+| Animation             | SVG, Canvas, Remotion or a suitable frame engine |
+| Video composition     | Remotion or custom composition pipeline          |
+| Database              | PostgreSQL                                       |
+| Audio processing      | FFmpeg + audio processing libraries              |
+| Voice generation      | Modular TTS providers                            |
+| Image generation      | Modular AI image providers                       |
+| Storage               | Local files initially, cloud storage later       |
+| Job processing        | Background rendering workers                     |
+
+### Does it require expensive hardware?
+
+No dedicated camera or studio equipment is necessary.
+
+For Code Engine, the essential hardware is a computer capable of running the application and rendering video. GPU hardware may speed up some AI and rendering tasks, but many vector animations and FFmpeg operations can work on a CPU.
+
+A smartphone alone may not be sufficient for running a full local rendering backend continuously, so Gemini should make the architecture adaptable to local computers and remote rendering.
+
+The application should not assume that every user has a powerful GPU.
+
+### 5\. How to give Gemini the instructions
+
+* Open Gemini, preferably in a coding-capable environment such as Google AI Studio Build mode, or another environment that can create and execute code.
+
+* Paste the entire master prompt.
+
+* Allow it to inspect the GitHub repository.
+
+* Allow it to build the project incrementally.
+
+* If it stops after the architecture plan, tell it to continue implementing, not merely explaining.
+
+* Test the first video before adding advanced features.
+
+If Gemini stops before completing the application, use this continuation instruction:
+
+Continue building the actual application. Do not repeat the architecture plan or give me a tutorial. Inspect the files you have already created, identify the most important incomplete feature in the production pipeline, and implement it. Prioritize the working animation engine, voiceover integration, caption synchronization and real video rendering. Run the application, test it and fix errors. Continue working until I can enter a topic and generate a real stickman video with narration, captions, sound effects, background music and an MP4 export. Do not use paid APIs or incur costs without my explicit approval.
+
+The repository is a good foundation, but the goal here is to go beyond simply running the existing skill. This prompt asks Gemini to build a reusable production application around that workflow, with an actual editing and rendering system.
+
+If you want, I can also help you turn this into a more optimized Gemini AI Studio Build prompt specifically designed to make Gemini build the application in the fewest failed steps, rather than giving it a prompt that is too large to execute efficiently.

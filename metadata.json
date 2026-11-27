@@ -1,0 +1,6 @@
+{
+  "name": "Signal Studio",
+  "description": "Voice direction and speech synthesis workbench with custom persona styling, beat timing cues, waveform monitor, and WAV export.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
