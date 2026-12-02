@@ -1,4 +1,11 @@
-import { Plus } from "lucide-react";
+import {
+  Activity,
+  Clapperboard,
+  FolderKanban,
+  Plus,
+  SlidersHorizontal,
+  UserRound,
+} from "lucide-react";
 import type { AppSection } from "../types/studio";
 
 interface TopNavProps {
@@ -7,12 +14,17 @@ interface TopNavProps {
   onNewProject: () => void;
 }
 
-const NAV_LINKS: Array<{ id: AppSection; label: string }> = [
-  { id: "dashboard", label: "Projects" },
-  { id: "studio", label: "Studio" },
-  { id: "characters", label: "Characters" },
-  { id: "diagnostics", label: "Diagnostics" },
-  { id: "guide", label: "Guide" },
+const NAV_LINKS: Array<{
+  id: AppSection;
+  label: string;
+  mobileLabel: string;
+  icon: typeof Clapperboard;
+}> = [
+  { id: "shorts", label: "Shorts 60", mobileLabel: "Shorts", icon: Clapperboard },
+  { id: "studio", label: "Editor", mobileLabel: "Editor", icon: SlidersHorizontal },
+  { id: "dashboard", label: "Projects", mobileLabel: "Projects", icon: FolderKanban },
+  { id: "characters", label: "Character", mobileLabel: "JAVI", icon: UserRound },
+  { id: "diagnostics", label: "Agent Monitor", mobileLabel: "Monitor", icon: Activity },
 ];
 
 export function TopNav({
@@ -21,77 +33,82 @@ export function TopNav({
   onNewProject,
 }: TopNavProps) {
   return (
-    <header className="sticky top-0 z-30 bg-white/95 backdrop-blur-sm border-b border-slate-200">
-      <div className="max-w-[1440px] mx-auto px-4 sm:px-8 h-16 flex items-center justify-between gap-8">
-        <button
-          type="button"
-          onClick={() => onSelectSection("dashboard")}
-          className="text-lg font-display font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 rounded"
-        >
-          Stickman AI Studio
-        </button>
-
-        <nav
-          aria-label="Primary navigation"
-          className="hidden md:flex items-center gap-7"
-        >
-          {NAV_LINKS.map((link) => {
-            const active = activeSection === link.id;
-            return (
-              <button
-                key={link.id}
-                type="button"
-                onClick={() => onSelectSection(link.id)}
-                className={`relative py-5 text-sm font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 ${
-                  active
-                    ? "text-slate-900"
-                    : "text-slate-500 hover:text-slate-900"
-                }`}
-              >
-                {link.label}
-                {active && (
-                  <span
-                    aria-hidden="true"
-                    className="absolute bottom-0 left-0 right-0 h-0.5 bg-blue-600"
-                  />
-                )}
-              </button>
-            );
-          })}
-        </nav>
-
-        <div className="shrink-0">
+    <>
+      <header className="sticky top-0 z-30 bg-white/95 backdrop-blur-sm border-b border-[#e3e4df]">
+        <div className="max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8 h-[52px] md:h-14 flex items-center justify-between gap-4 md:gap-8">
           <button
             type="button"
-            onClick={onNewProject}
-            className="inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold text-white bg-slate-900 hover:bg-slate-800 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-2"
+            onClick={() => onSelectSection("shorts")}
+            className="text-base sm:text-lg font-display font-bold tracking-tight text-[#121316] whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#15803d] rounded"
           >
-            <Plus className="w-4 h-4" aria-hidden="true" />
-            <span>New Video</span>
+            JAVI Shorts Studio
           </button>
-        </div>
-      </div>
 
-      {/* Mobile horizontal nav */}
-      <div className="flex md:hidden border-t border-slate-100 px-4 overflow-x-auto gap-5">
+          <nav
+            aria-label="Primary navigation"
+            className="hidden md:flex items-center gap-6 lg:gap-7"
+          >
+            {NAV_LINKS.map((link) => {
+              const active = activeSection === link.id;
+              return (
+                <button
+                  key={link.id}
+                  type="button"
+                  onClick={() => onSelectSection(link.id)}
+                  className={`relative py-4 text-sm font-medium transition-colors duration-150 whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#15803d] ${
+                    active
+                      ? "text-[#121316]"
+                      : "text-[#6e737d] hover:text-[#121316]"
+                  }`}
+                >
+                  {link.label}
+                  {active && (
+                    <span
+                      aria-hidden="true"
+                      className="absolute bottom-0 left-0 right-0 h-0.5 bg-[#15803d]"
+                    />
+                  )}
+                </button>
+              );
+            })}
+          </nav>
+
+          <div className="shrink-0">
+            <button
+              type="button"
+              onClick={onNewProject}
+              className="min-h-[38px] inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs sm:text-sm font-semibold text-white bg-[#121316] hover:bg-[#26282e] rounded-lg transition-colors duration-150 whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#15803d] focus-visible:ring-offset-2"
+            >
+              <Plus className="w-4 h-4 shrink-0" aria-hidden="true" />
+              <span>New Video</span>
+            </button>
+          </div>
+        </div>
+      </header>
+
+      {/* Mobile thumb-zone bottom tab bar */}
+      <nav
+        aria-label="Mobile navigation"
+        className="md:hidden fixed bottom-0 inset-x-0 z-40 bg-white/95 backdrop-blur-md border-t border-[#e3e4df] grid grid-cols-5 h-14 pb-safe"
+      >
         {NAV_LINKS.map((link) => {
           const active = activeSection === link.id;
+          const Icon = link.icon;
           return (
             <button
               key={link.id}
               type="button"
               onClick={() => onSelectSection(link.id)}
-              className={`py-2.5 text-xs font-medium whitespace-nowrap shrink-0 border-b-2 transition-colors ${
-                active
-                  ? "border-blue-600 text-slate-900"
-                  : "border-transparent text-slate-500"
+              className={`flex flex-col items-center justify-center gap-0.5 min-h-[44px] text-[10px] font-medium transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#15803d] ${
+                active ? "text-[#15803d] font-semibold" : "text-[#6e737d]"
               }`}
             >
-              {link.label}
+              <Icon className="w-5 h-5 shrink-0" strokeWidth={active ? 2.25 : 1.75} aria-hidden="true" />
+              <span className="truncate max-w-full px-1">{link.mobileLabel}</span>
             </button>
           );
         })}
-      </div>
-    </header>
+      </nav>
+    </>
   );
 }

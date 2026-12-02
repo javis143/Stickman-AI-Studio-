@@ -20,8 +20,8 @@ export const DEFAULT_CHARACTERS: StickmanCharacter[] = [
     clothing: "overshirt",
     accessory: "pointer",
     strokeColor: "#0F172A",
-    accentColor: "#2563EB",
-    clothingColor: "#334155",
+    accentColor: "#22C55E",
+    clothingColor: "#FFFFFF",
     lineWidth: 4.5,
     voiceName: "Puck",
     voiceDirection: DEFAULT_VOICE_DIRECTION,
@@ -78,12 +78,12 @@ export const VISUAL_STYLE_META: Record<
   }
 > = {
   minimal_line: {
-    label: "B1 · Minimal Line Art",
-    description: "Crisp drafting canvas, clean black strokes, focused accent color",
-    bg: "#F8FAFC",
-    gridColor: "#E2E8F0",
-    ink: "#0F172A",
-    accent: "#2563EB",
+    label: "B1 · JAVI Warm Line Art",
+    description: "Warm white grid canvas, crisp black strokes, restrained green accent",
+    bg: "#FAF8F2",
+    gridColor: "#EAE6DA",
+    ink: "#171717",
+    accent: "#22C55E",
     surface: "#FFFFFF",
   },
   classic_bw: {

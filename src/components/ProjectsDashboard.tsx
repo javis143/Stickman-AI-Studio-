@@ -4,6 +4,7 @@ import { PRODUCTION_PRESETS } from "../data/defaults";
 import type { Project, StickmanCharacter } from "../types/studio";
 import { getTotalProjectDuration } from "../utils/captions";
 import { downloadVideoOrAsset, toSafeFilename } from "../utils/download";
+import { ConfirmDialog, StudioButton } from "./ui/StudioPrimitives";
 
 interface ProjectsDashboardProps {
   projects: Project[];
@@ -28,6 +29,9 @@ export function ProjectsDashboard({
 }: ProjectsDashboardProps) {
   const [query, setQuery] = useState("");
   const [ratioFilter, setRatioFilter] = useState<string>("all");
+  const [pendingDeleteProject, setPendingDeleteProject] = useState<Project | null>(
+    null
+  );
 
   const filtered = projects.filter((p) => {
     const matchesQuery =
@@ -65,71 +69,67 @@ export function ProjectsDashboard({
   return (
     <div className="space-y-6">
       {/* Quick Presets Row */}
-      <section className="bg-white border border-slate-200 rounded-xl p-6">
-        <div className="flex flex-wrap items-center justify-between gap-4 pb-5 border-b border-slate-100">
+      <section className="bg-white border border-[#e3e4df] rounded-xl p-4 sm:p-6">
+        <div className="flex flex-wrap items-center justify-between gap-4 pb-5 border-b border-[#e3e4df]">
           <div>
-            <h1 className="text-xl font-display font-bold text-slate-900">
-              Production Presets &amp; Test Suite
+            <h1 className="text-lg sm:text-xl font-display font-bold text-[#121316]">
+              Custom Video Presets &amp; Standalone Projects
             </h1>
-            <p className="mt-1 text-sm text-slate-500">
-              Start from a calibrated format or open the pre-built LED Resistor 9:16 test video.
+            <p className="mt-1 text-xs sm:text-sm text-[#6e737d]">
+              Create custom one-off stickman videos outside the 60-video Shorts queue or open the LED Resistor test project.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2.5">
-            <button
-              type="button"
-              onClick={onLoadLedTestProject}
-              className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-lg transition-colors cursor-pointer"
-            >
-              Open LED Resistor Test Project
-            </button>
-            <button
-              type="button"
+            <StudioButton variant="secondary" size="sm" onClick={onLoadLedTestProject}>
+              Open LED Test Project
+            </StudioButton>
+            <StudioButton
+              variant="accent"
+              size="sm"
+              icon={<Plus className="w-3.5 h-3.5" aria-hidden="true" />}
               onClick={() => onCreateNew()}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 rounded-lg transition-colors cursor-pointer"
             >
-              <Plus className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>Custom Project</span>
-            </button>
+              Custom Project
+            </StudioButton>
           </div>
         </div>
 
-        <div className="mt-5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        <div className="mt-5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
           {PRODUCTION_PRESETS.map((preset) => (
             <button
               key={preset.id}
               type="button"
               onClick={() => onCreateNew(preset.id)}
-              className="text-left p-4 rounded-lg border border-slate-200 hover:border-blue-600 hover:bg-blue-50/20 transition-colors cursor-pointer"
+              className="text-left p-4 rounded-lg border border-[#e3e4df] hover:border-[#15803d] hover:bg-[#ecfdf5]/30 transition-colors cursor-pointer"
             >
-              <div className="text-xs font-mono text-slate-500">
+              <div className="text-xs font-mono tabular-nums text-[#6e737d]">
                 {preset.aspectRatio} · {preset.durationSec}s · {preset.platform}
               </div>
-              <div className="mt-1.5 text-sm font-display font-semibold text-slate-900">
+              <div className="mt-1.5 text-sm font-display font-semibold text-[#121316]">
                 {preset.label}
               </div>
-              <p className="mt-1 text-xs text-slate-500">{preset.summary}</p>
+              <p className="mt-1 text-xs text-[#4a4e57]">{preset.summary}</p>
             </button>
           ))}
         </div>
       </section>
 
       {/* Saved Projects List */}
-      <section className="bg-white border border-slate-200 rounded-xl p-6 space-y-5">
-        <div className="flex flex-wrap items-center justify-between gap-4 pb-4 border-b border-slate-100">
+      <section className="bg-white border border-[#e3e4df] rounded-xl p-4 sm:p-6 space-y-5">
+        <div className="flex flex-wrap items-center justify-between gap-4 pb-4 border-b border-[#e3e4df]">
           <div>
-            <h2 className="text-lg font-display font-semibold text-slate-900">
+            <h2 className="text-base sm:text-lg font-display font-semibold text-[#121316]">
               Saved Video Projects
             </h2>
-            <p className="text-xs text-slate-500 mt-0.5 font-mono tabular-nums">
-              {projects.length} total projects · persisted on server storage
+            <p className="text-xs text-[#6e737d] mt-0.5 font-mono tabular-nums">
+              {projects.length} total projects · stored on server
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-3">
-            <div className="relative">
+          <div className="flex flex-wrap items-center gap-3 w-full sm:w-auto">
+            <div className="relative flex-1 sm:flex-none">
               <Search
-                className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2"
+                className="w-4 h-4 text-[#6e737d] absolute left-3 top-1/2 -translate-y-1/2"
                 aria-hidden="true"
               />
               <input
@@ -138,20 +138,20 @@ export function ProjectsDashboard({
                 onChange={(e) => setQuery(e.target.value)}
                 placeholder="Filter projects..."
                 aria-label="Filter projects"
-                className="pl-9 pr-3 py-1.5 text-sm text-slate-900 bg-slate-50 border border-slate-200 rounded-lg focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-600"
+                className="min-h-[38px] w-full pl-9 pr-3 py-1.5 text-sm text-[#121316] bg-[#fafaf8] border border-[#e3e4df] rounded-lg focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#15803d]"
               />
             </div>
 
-            <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg">
+            <div className="flex items-center gap-1 p-1 bg-[#f1f2ef] rounded-lg">
               {["all", "9:16", "16:9", "1:1"].map((ratio) => (
                 <button
                   key={ratio}
                   type="button"
                   onClick={() => setRatioFilter(ratio)}
-                  className={`px-3 py-1 text-xs font-semibold rounded-md transition-colors cursor-pointer ${
+                  className={`min-h-[32px] px-3 py-1 text-xs font-semibold rounded-md transition-colors cursor-pointer ${
                     ratioFilter === ratio
-                      ? "bg-white text-slate-900 shadow-xs"
-                      : "text-slate-600 hover:text-slate-900"
+                      ? "bg-white text-[#121316] shadow-xs"
+                      : "text-[#6e737d] hover:text-[#121316]"
                   }`}
                 >
                   {ratio === "all" ? "All Ratios" : ratio}
@@ -176,121 +176,204 @@ export function ProjectsDashboard({
             </button>
           </div>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse">
-              <thead>
-                <tr className="border-b border-slate-200 text-xs font-semibold text-slate-500">
-                  <th className="py-2.5 pr-4">Project</th>
-                  <th className="py-2.5 px-4">Presenter</th>
-                  <th className="py-2.5 px-4">Format</th>
-                  <th className="py-2.5 px-4 text-right">Scenes</th>
-                  <th className="py-2.5 px-4 text-right">Duration</th>
-                  <th className="py-2.5 px-4">Render Status</th>
-                  <th className="py-2.5 pl-4 text-right">Actions</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 text-sm">
-                {filtered.map((proj) => {
-                  const char =
-                    characters.find((c) => c.id === proj.characterId) ||
-                    characters[0];
-                  const dur = getTotalProjectDuration(proj.scenes);
-                  const isCurrent = proj.id === activeProjectId;
-                  const voicedCount = proj.scenes.filter((s) => s.audioUrl).length;
+          <>
+            <div className="hidden md:block overflow-x-auto">
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="border-b border-[#e3e4df] text-xs font-semibold text-[#6e737d]">
+                    <th className="py-2.5 pr-4">Project</th>
+                    <th className="py-2.5 px-4">Presenter</th>
+                    <th className="py-2.5 px-4">Format</th>
+                    <th className="py-2.5 px-4 text-right">Scenes</th>
+                    <th className="py-2.5 px-4 text-right">Duration</th>
+                    <th className="py-2.5 px-4">Render Status</th>
+                    <th className="py-2.5 pl-4 text-right">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#e3e4df] text-sm">
+                  {filtered.map((proj) => {
+                    const char =
+                      characters.find((c) => c.id === proj.characterId) ||
+                      characters[0];
+                    const dur = getTotalProjectDuration(proj.scenes);
+                    const isCurrent = proj.id === activeProjectId;
+                    const voicedCount = proj.scenes.filter((s) => s.audioUrl).length;
 
-                  return (
-                    <tr
-                      key={proj.id}
-                      className={isCurrent ? "bg-blue-50/35" : "hover:bg-slate-50"}
-                    >
-                      <td className="py-3 pr-4 max-w-sm">
-                        <div className="font-semibold text-slate-900 truncate">
-                          {proj.name}
-                        </div>
-                        <div className="text-xs text-slate-500 truncate mt-0.5">
-                          {proj.topic}
-                        </div>
-                      </td>
-                      <td className="py-3 px-4 text-xs text-slate-700 whitespace-nowrap">
-                        {char?.name || "Javi"} · {proj.voiceName}
-                      </td>
-                      <td className="py-3 px-4 font-mono text-xs text-slate-600 whitespace-nowrap">
-                        {proj.aspectRatio} · {proj.resolution} · {proj.fps}fps
-                      </td>
-                      <td className="py-3 px-4 text-right font-mono text-xs tabular-nums text-slate-700 whitespace-nowrap">
-                        {proj.scenes.length} ({voicedCount} voiced)
-                      </td>
-                      <td className="py-3 px-4 text-right font-mono text-xs tabular-nums text-slate-700 whitespace-nowrap">
-                        {dur.toFixed(1)}s
-                      </td>
-                      <td className="py-3 px-4 text-xs whitespace-nowrap">
-                        {proj.lastRender?.probe.verified ? (
-                          <span className="text-emerald-700 font-medium">
-                            MP4 Ready ({(proj.lastRender.probe.fileSizeBytes / 1024).toFixed(0)} KB)
-                          </span>
-                        ) : (
-                          <span className="text-slate-500">Draft</span>
-                        )}
-                      </td>
-                      <td className="py-3 pl-4 text-right whitespace-nowrap">
-                        <div className="inline-flex items-center gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() => onOpenProject(proj.id)}
-                            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 rounded-md transition-colors cursor-pointer"
-                          >
-                            <FolderOpen className="w-3.5 h-3.5" aria-hidden="true" />
-                            <span>Open</span>
-                          </button>
-                          {proj.lastRender?.mp4Url && (
+                    return (
+                      <tr
+                        key={proj.id}
+                        className={isCurrent ? "bg-[#ecfdf5]/40" : "hover:bg-[#fafaf8]"}
+                      >
+                        <td className="py-3 pr-4 max-w-sm">
+                          <div className="font-semibold text-[#121316] truncate">
+                            {proj.name}
+                          </div>
+                          <div className="text-xs text-[#6e737d] truncate mt-0.5">
+                            {proj.topic}
+                          </div>
+                        </td>
+                        <td className="py-3 px-4 text-xs text-[#4a4e57] whitespace-nowrap">
+                          {char?.name || "Javi"} · {proj.voiceName}
+                        </td>
+                        <td className="py-3 px-4 font-mono text-xs text-[#6e737d] whitespace-nowrap">
+                          {proj.aspectRatio} · {proj.resolution} · {proj.fps}fps
+                        </td>
+                        <td className="py-3 px-4 text-right font-mono text-xs tabular-nums text-[#4a4e57] whitespace-nowrap">
+                          {proj.scenes.length} ({voicedCount} voiced)
+                        </td>
+                        <td className="py-3 px-4 text-right font-mono text-xs tabular-nums text-[#4a4e57] whitespace-nowrap">
+                          {dur.toFixed(1)}s
+                        </td>
+                        <td className="py-3 px-4 text-xs whitespace-nowrap">
+                          {proj.lastRender?.probe.verified ? (
+                            <span className="text-[#15803d] font-medium">
+                              MP4 Ready ({(proj.lastRender.probe.fileSizeBytes / 1024).toFixed(0)} KB)
+                            </span>
+                          ) : (
+                            <span className="text-[#6e737d]">Draft</span>
+                          )}
+                        </td>
+                        <td className="py-3 pl-4 text-right whitespace-nowrap">
+                          <div className="inline-flex items-center gap-1.5">
                             <button
                               type="button"
-                              onClick={() => handleDownloadMp4(proj)}
-                              title="Download MP4 video"
-                              aria-label={`Download MP4 for ${proj.name}`}
-                              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-emerald-700 border border-emerald-200 rounded-md bg-emerald-50 hover:bg-emerald-100 cursor-pointer"
+                              onClick={() => onOpenProject(proj.id)}
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-[#121316] hover:bg-[#26282e] rounded-md transition-colors cursor-pointer"
                             >
-                              <Download className="w-3.5 h-3.5" aria-hidden="true" />
-                              <span>MP4</span>
+                              <FolderOpen className="w-3.5 h-3.5" aria-hidden="true" />
+                              <span>Open</span>
                             </button>
-                          )}
-                          <button
-                            type="button"
-                            onClick={() => onDuplicateProject(proj)}
-                            title="Duplicate project"
-                            aria-label={`Duplicate ${proj.name}`}
-                            className="p-1.5 text-slate-500 hover:text-slate-900 border border-slate-200 rounded-md bg-white hover:bg-slate-50 cursor-pointer"
-                          >
-                            <Copy className="w-3.5 h-3.5" aria-hidden="true" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleExportJson(proj)}
-                            title="Export project JSON"
-                            aria-label={`Export JSON for ${proj.name}`}
-                            className="p-1.5 text-slate-500 hover:text-slate-900 border border-slate-200 rounded-md bg-white hover:bg-slate-50 cursor-pointer"
-                          >
-                            <FileJson className="w-3.5 h-3.5" aria-hidden="true" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => onDeleteProject(proj.id)}
-                            title="Delete project"
-                            aria-label={`Delete ${proj.name}`}
-                            className="p-1.5 text-slate-400 hover:text-red-600 border border-slate-200 rounded-md bg-white hover:bg-slate-50 cursor-pointer"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
-                          </button>
+                            {proj.lastRender?.mp4Url && (
+                              <button
+                                type="button"
+                                onClick={() => handleDownloadMp4(proj)}
+                                title="Download MP4 video"
+                                aria-label={`Download MP4 for ${proj.name}`}
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-[#15803d] border border-[#bbf7d0] rounded-md bg-[#ecfdf5] hover:bg-[#dcfce7] cursor-pointer"
+                              >
+                                <Download className="w-3.5 h-3.5" aria-hidden="true" />
+                                <span>MP4</span>
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => onDuplicateProject(proj)}
+                              title="Duplicate project"
+                              aria-label={`Duplicate ${proj.name}`}
+                              className="p-1.5 text-[#6e737d] hover:text-[#121316] border border-[#e3e4df] rounded-md bg-white hover:bg-[#f1f2ef] cursor-pointer"
+                            >
+                              <Copy className="w-3.5 h-3.5" aria-hidden="true" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleExportJson(proj)}
+                              title="Export project JSON"
+                              aria-label={`Export JSON for ${proj.name}`}
+                              className="p-1.5 text-[#6e737d] hover:text-[#121316] border border-[#e3e4df] rounded-md bg-white hover:bg-[#f1f2ef] cursor-pointer"
+                            >
+                              <FileJson className="w-3.5 h-3.5" aria-hidden="true" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setPendingDeleteProject(proj)}
+                              title="Delete project"
+                              aria-label={`Delete ${proj.name}`}
+                              className="p-1.5 text-[#6e737d] hover:text-[#b91c1c] border border-[#e3e4df] rounded-md bg-white hover:bg-[#fef2f2] cursor-pointer"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+
+            <div className="md:hidden divide-y divide-[#e3e4df] border border-[#e3e4df] rounded-lg">
+              {filtered.map((proj) => {
+                const dur = getTotalProjectDuration(proj.scenes);
+                const isCurrent = proj.id === activeProjectId;
+                return (
+                  <div
+                    key={proj.id}
+                    className={`p-3.5 space-y-2.5 ${isCurrent ? "bg-[#ecfdf5]/35" : "bg-white"}`}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="text-sm font-semibold text-[#121316] leading-snug">
+                          {proj.name}
                         </div>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
+                        <div className="text-xs text-[#6e737d] mt-0.5 line-clamp-2">
+                          {proj.topic}
+                        </div>
+                      </div>
+                      <span
+                        className={`text-xs font-semibold shrink-0 ${
+                          proj.lastRender?.probe.verified
+                            ? "text-[#15803d]"
+                            : "text-[#6e737d]"
+                        }`}
+                      >
+                        {proj.lastRender?.probe.verified ? "MP4 Ready" : "Draft"}
+                      </span>
+                    </div>
+                    <div className="text-xs font-mono tabular-nums text-[#6e737d]">
+                      {proj.aspectRatio} · {proj.scenes.length} scenes · {dur.toFixed(1)}s
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <StudioButton
+                        variant="primary"
+                        size="sm"
+                        className="flex-1"
+                        icon={<FolderOpen className="w-3.5 h-3.5" aria-hidden="true" />}
+                        onClick={() => onOpenProject(proj.id)}
+                      >
+                        Open
+                      </StudioButton>
+                      {proj.lastRender?.mp4Url && (
+                        <StudioButton
+                          variant="accent"
+                          size="sm"
+                          icon={<Download className="w-3.5 h-3.5" aria-hidden="true" />}
+                          onClick={() => handleDownloadMp4(proj)}
+                        >
+                          MP4
+                        </StudioButton>
+                      )}
+                      <StudioButton
+                        variant="secondary"
+                        size="sm"
+                        aria-label={`Delete ${proj.name}`}
+                        icon={<Trash2 className="w-3.5 h-3.5 text-[#b91c1c]" aria-hidden="true" />}
+                        onClick={() => setPendingDeleteProject(proj)}
+                      >
+                        Delete
+                      </StudioButton>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </>
         )}
       </section>
+
+      <ConfirmDialog
+        open={Boolean(pendingDeleteProject)}
+        title={`Delete "${pendingDeleteProject?.name || "project"}"?`}
+        description="This permanently removes the saved custom project and its scene list from server storage."
+        confirmLabel="Delete Project"
+        confirmVariant="danger"
+        onCancel={() => setPendingDeleteProject(null)}
+        onConfirm={() => {
+          if (pendingDeleteProject) {
+            onDeleteProject(pendingDeleteProject.id);
+          }
+          setPendingDeleteProject(null);
+        }}
+      />
     </div>
   );
 }

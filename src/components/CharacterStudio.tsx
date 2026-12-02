@@ -152,15 +152,15 @@ export function CharacterStudio({
   return (
     <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
       {/* Character Library List */}
-      <aside className="lg:col-span-3 bg-white border border-slate-200 rounded-xl p-5 space-y-4">
+      <aside className="lg:col-span-3 bg-white border border-[#e3e4df] rounded-xl p-5 space-y-4">
         <div className="flex items-center justify-between">
-          <h1 className="text-base font-display font-bold text-slate-900">
+          <h1 className="text-base font-display font-bold text-[#121316]">
             Character Library
           </h1>
           <button
             type="button"
             onClick={handleCreateCharacter}
-            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 rounded-lg cursor-pointer"
+            className="min-h-[34px] inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-white bg-[#121316] hover:bg-[#26282e] rounded-lg cursor-pointer"
           >
             <Plus className="w-3.5 h-3.5" aria-hidden="true" />
             <span>New</span>
@@ -175,8 +175,8 @@ export function CharacterStudio({
                 key={char.id}
                 className={`p-3 rounded-lg border transition-colors flex items-center justify-between gap-2 ${
                   selected
-                    ? "border-blue-600 bg-blue-50/40"
-                    : "border-slate-200 hover:border-slate-300"
+                    ? "border-[#15803d] bg-[#ecfdf5]/40"
+                    : "border-[#e3e4df] hover:border-[#cdd0c8]"
                 }`}
               >
                 <button
@@ -184,16 +184,16 @@ export function CharacterStudio({
                   onClick={() => setSelectedId(char.id)}
                   className="flex-1 text-left min-w-0 cursor-pointer"
                 >
-                  <div className="text-sm font-semibold text-slate-900 truncate flex items-center gap-1.5">
+                  <div className="text-sm font-semibold text-[#121316] truncate flex items-center gap-1.5">
                     <span>{char.name}</span>
                     {char.locked && (
                       <Lock
-                        className="w-3 h-3 text-slate-400 shrink-0"
+                        className="w-3 h-3 text-[#6e737d] shrink-0"
                         aria-label="Locked"
                       />
                     )}
                   </div>
-                  <div className="text-xs text-slate-500 truncate">
+                  <div className="text-xs text-[#6e737d] truncate">
                     {char.role} · {char.voiceName}
                   </div>
                 </button>
@@ -202,7 +202,7 @@ export function CharacterStudio({
                     type="button"
                     onClick={() => onDeleteCharacter(char.id)}
                     aria-label={`Delete ${char.name}`}
-                    className="p-1 text-slate-400 hover:text-red-600 cursor-pointer"
+                    className="p-1 text-[#6e737d] hover:text-[#b91c1c] cursor-pointer"
                   >
                     <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
                   </button>
@@ -214,13 +214,13 @@ export function CharacterStudio({
       </aside>
 
       {/* Live Pose Sheet Canvas */}
-      <section className="lg:col-span-5 bg-white border border-slate-200 rounded-xl p-5 space-y-4">
+      <section className="lg:col-span-5 bg-white border border-[#e3e4df] rounded-xl p-5 space-y-4">
         <div className="flex items-center justify-between">
           <div>
-            <h2 className="text-base font-display font-semibold text-slate-900">
+            <h2 className="text-base font-display font-semibold text-[#121316]">
               Reference Pose Sheet
             </h2>
-            <p className="text-xs text-slate-500">
+            <p className="text-xs text-[#6e737d]">
               Preview consistent character rig across poses
             </p>
           </div>

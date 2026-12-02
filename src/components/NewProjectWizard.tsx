@@ -9,12 +9,14 @@ import type {
   AspectRatio,
   AutomationLevel,
   CaptionStyle,
+  GeneralManagerReport,
   MusicMood,
   ProductionMode,
   Project,
   ResearchSource,
   ResolutionTier,
   Scene,
+  SceneImageMode,
   StickmanCharacter,
   TargetPlatform,
   VisualStyle,
@@ -69,6 +71,8 @@ export function NewProjectWizard({
   const [mode, setMode] = useState<ProductionMode>("code_engine");
   const [automationLevel, setAutomationLevel] =
     useState<AutomationLevel>("semi_auto");
+  const [imagePreference, setImagePreference] =
+    useState<SceneImageMode>("realistic");
 
   const [isPlanning, setIsPlanning] = useState(false);
   const [planningStatus, setPlanningStatus] = useState<string | null>(null);
@@ -123,6 +127,7 @@ export function NewProjectWizard({
           diagramLabels: string[];
           visualMetaphor: string;
           imagePrompt?: string;
+          componentPhotoQuery?: string;
           modelVideoPrompt: string;
         }>;
         error?: string;
@@ -159,23 +164,26 @@ export function NewProjectWizard({
         diagramLabels: Array.isArray(s.diagramLabels) ? s.diagramLabels : [],
         visualMetaphor: s.visualMetaphor || "",
         imagePrompt: s.imagePrompt || s.visualMetaphor || s.title || "",
+        componentPhotoQuery: s.componentPhotoQuery || "",
+        imageMode: imagePreference,
         modelVideoPrompt: s.modelVideoPrompt || "",
       }));
 
-      // Automatically generate tailored SVG illustrations for custom/character scenes (batches of 2)
+      // Specialist Image Agent: generate realistic component photos or shaded diagrams for tailored scenes
       const targetIndices = scenes
         .map((s, idx) => ({ s, idx }))
         .filter(
           ({ s }) =>
             s.visualType === "custom_illustration" ||
-            s.visualType === "character_scene"
+            s.visualType === "character_scene" ||
+            s.visualType === "diagram_flow"
         )
         .map(({ idx }) => idx);
 
       if (targetIndices.length > 0) {
         let completed = 0;
         setPlanningStatus(
-          `Generating tailored scene visuals (0/${targetIndices.length})...`
+          `Image Agent sourcing realistic visuals (0/${targetIndices.length})...`
         );
 
         for (let i = 0; i < targetIndices.length; i += 2) {
@@ -183,12 +191,15 @@ export function NewProjectWizard({
           await Promise.all(
             chunk.map(async (sceneIdx) => {
               const sc = scenes[sceneIdx];
-              const promptDesc = sc.imagePrompt || sc.visualMetaphor || sc.title;
+              const promptDesc =
+                sc.imagePrompt || sc.visualMetaphor || sc.title;
+              const cachePrompt = `${promptDesc}|${sc.componentPhotoQuery || ""}`;
               const cachedUrl = getCachedSceneImage(
                 projectTopic,
                 sc.title,
-                promptDesc,
-                visualStyle
+                cachePrompt,
+                visualStyle,
+                imagePreference
               );
               if (cachedUrl) {
                 scenes[sceneIdx] = {
@@ -197,7 +208,7 @@ export function NewProjectWizard({
                 };
                 completed += 1;
                 setPlanningStatus(
-                  `Generating tailored scene visuals (${completed}/${targetIndices.length})...`
+                  `Image Agent sourcing realistic visuals (${completed}/${targetIndices.length})...`
                 );
                 return;
               }
@@ -214,34 +225,41 @@ export function NewProjectWizard({
                     sceneTitle: sc.title,
                     narration: sc.narration,
                     imagePrompt: promptDesc,
+                    componentPhotoQuery: sc.componentPhotoQuery,
                     diagramLabels: sc.diagramLabels,
                     visualStyle,
+                    imageMode: imagePreference,
                   }),
                 });
                 if (imgRes.ok) {
                   const imgData = (await imgRes.json()) as {
                     imageUrl?: string;
+                    imageMode?: SceneImageMode;
+                    imageSourceLabel?: string;
                   };
                   if (imgData.imageUrl) {
                     scenes[sceneIdx] = {
                       ...scenes[sceneIdx],
                       imageUrl: imgData.imageUrl,
+                      imageMode: imgData.imageMode || imagePreference,
+                      imageSourceLabel: imgData.imageSourceLabel,
                     };
                     setCachedSceneImage(
                       projectTopic,
                       sc.title,
-                      promptDesc,
+                      cachePrompt,
                       visualStyle,
-                      imgData.imageUrl
+                      imgData.imageUrl,
+                      imagePreference
                     );
                   }
                 }
               } catch {
-                // Keep scene valid even if an individual illustration call fails
+                // Keep scene valid; General Manager can auto-repair missed items
               } finally {
                 completed += 1;
                 setPlanningStatus(
-                  `Generating tailored scene visuals (${completed}/${targetIndices.length})...`
+                  `Image Agent sourcing realistic visuals (${completed}/${targetIndices.length})...`
                 );
               }
             })
@@ -249,7 +267,7 @@ export function NewProjectWizard({
         }
       }
 
-      const newProject: Project = {
+      let newProject: Project = {
         id: projId,
         name: name.trim() || data.title || topic.trim().slice(0, 48),
         topic: projectTopic,
@@ -280,6 +298,26 @@ export function NewProjectWizard({
         lastRender: null,
         updatedAt: new Date().toISOString(),
       };
+
+      // General Manager Initial Inspection (auto-restarts any missing visuals)
+      try {
+        setPlanningStatus("General Manager verifying storyboard & visuals...");
+        const gmRes = await fetch("/api/studio/gm-verify-and-repair", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ project: newProject, autoRepair: false }),
+        });
+        if (gmRes.ok) {
+          const gmData = (await gmRes.json()) as {
+            report?: GeneralManagerReport;
+          };
+          if (gmData.report) {
+            newProject = { ...newProject, gmReport: gmData.report };
+          }
+        }
+      } catch {
+        // Non-blocking audit
+      }
 
       onCreateProject(newProject, automationLevel === "full_auto");
     } catch (err) {
@@ -534,8 +572,25 @@ export function NewProjectWizard({
             </div>
           </div>
 
-          {/* Mode & Automation Level */}
-          <div className="pt-4 border-t border-slate-100 grid grid-cols-1 sm:grid-cols-3 gap-4">
+          {/* Mode, Visual Sourcing & Automation Level */}
+          <div className="pt-4 border-t border-slate-100 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">
+                Component Visuals
+              </label>
+              <select
+                value={imagePreference}
+                onChange={(e) =>
+                  setImagePreference(e.target.value as SceneImageMode)
+                }
+                className="w-full px-2.5 py-2 text-xs font-medium text-slate-900 bg-white border border-slate-200 rounded-lg"
+              >
+                <option value="realistic">Realistic Component Photos</option>
+                <option value="auto">Auto (Photo + Diagrams)</option>
+                <option value="diagram">Shaded Diagrams Only</option>
+              </select>
+            </div>
+
             <div>
               <label className="block text-xs font-semibold text-slate-700 mb-1">
                 Production Engine

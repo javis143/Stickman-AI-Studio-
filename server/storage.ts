@@ -8,12 +8,15 @@ const __dirname = path.dirname(__filename);
 export const STORAGE_ROOT = path.resolve(__dirname, "storage");
 export const PROJECTS_FILE = path.join(STORAGE_ROOT, "projects.json");
 export const CHARACTERS_FILE = path.join(STORAGE_ROOT, "characters.json");
+export const AGENT_TELEMETRY_FILE = path.join(STORAGE_ROOT, "agent_telemetry.json");
+export const SHORTS_STORE_FILE = path.join(STORAGE_ROOT, "shorts_studio.json");
 export const AUDIO_DIR = path.join(STORAGE_ROOT, "audio");
 export const IMAGES_DIR = path.join(STORAGE_ROOT, "images");
 export const RENDERS_DIR = path.join(STORAGE_ROOT, "renders");
+export const SHORTS_DIR = path.join(STORAGE_ROOT, "shorts");
 
 export function ensureStorageDirs(): void {
-  for (const dir of [STORAGE_ROOT, AUDIO_DIR, IMAGES_DIR, RENDERS_DIR]) {
+  for (const dir of [STORAGE_ROOT, AUDIO_DIR, IMAGES_DIR, RENDERS_DIR, SHORTS_DIR]) {
     if (!fs.existsSync(dir)) {
       fs.mkdirSync(dir, { recursive: true });
     }

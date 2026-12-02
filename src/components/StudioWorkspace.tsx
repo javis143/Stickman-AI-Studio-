@@ -1,4 +1,6 @@
 import {
+  Activity,
+  AlertTriangle,
   ArrowDown,
   ArrowUp,
   BookOpen,
@@ -14,8 +16,10 @@ import {
   Plus,
   RefreshCw,
   RotateCcw,
+  ShieldCheck,
   Sparkles,
   Trash2,
+  Upload,
   Volume2,
   XCircle,
 } from "lucide-react";
@@ -38,15 +42,18 @@ import {
   renderProjectFrame,
 } from "../engine/stickmanRenderer";
 import type {
+  AgentMonitorSnapshot,
   AspectRatio,
   CameraMotion,
   CaptionStyle,
   CharacterAction,
   CharacterEmotion,
+  GeneralManagerReport,
   MusicMood,
   Project,
   ResolutionTier,
   Scene,
+  SceneImageMode,
   SceneTransition,
   SceneVisualType,
   SfxType,
@@ -77,9 +84,10 @@ interface StudioWorkspaceProps {
   onChangeProject: (project: Project) => void;
   autoTriggerProduction?: boolean;
   onConsumeAutoTrigger?: () => void;
+  onOpenMonitor?: () => void;
 }
 
-type InspectorTab = "scenes" | "audio" | "captions" | "render";
+type InspectorTab = "scenes" | "audio" | "captions" | "render" | "crew";
 
 function formatClock(sec: number): string {
   const s = Math.max(0, sec);
@@ -106,8 +114,12 @@ export function StudioWorkspace({
   onChangeProject,
   autoTriggerProduction,
   onConsumeAutoTrigger,
+  onOpenMonitor,
 }: StudioWorkspaceProps) {
   const [inspectorTab, setInspectorTab] = useState<InspectorTab>("scenes");
+  const [poolSummary, setPoolSummary] = useState<AgentMonitorSnapshot | null>(
+    null
+  );
   const [selectedSceneId, setSelectedSceneId] = useState<string>(
     project.scenes[0]?.id || ""
   );
@@ -139,7 +151,9 @@ export function StudioWorkspace({
   const [illustratingSceneId, setIllustratingSceneId] = useState<string | null>(
     null
   );
+  const [uploadingSceneId, setUploadingSceneId] = useState<string | null>(null);
   const [isBatchIllustrating, setIsBatchIllustrating] = useState(false);
+  const [isRunningGm, setIsRunningGm] = useState(false);
   const [showResearchBrief, setShowResearchBrief] = useState(false);
   const [imageLoadTick, setImageLoadTick] = useState(0);
   const [isBatchVoicing, setIsBatchVoicing] = useState(false);
@@ -153,6 +167,7 @@ export function StudioWorkspace({
   const [isDownloadingKey, setIsDownloadingKey] = useState<string | null>(null);
   const [studioError, setStudioError] = useState<string | null>(null);
   const renderAbortRef = useRef<AbortController | null>(null);
+  const fileUploadInputRef = useRef<HTMLInputElement | null>(null);
 
   const projectRef = useRef(project);
   projectRef.current = project;
@@ -170,6 +185,22 @@ export function StudioWorkspace({
       setSelectedSceneId(project.scenes[0]?.id || "");
     }
   }, [project.id, project.scenes, selectedSceneId]);
+
+  useEffect(() => {
+    if (inspectorTab !== "crew") return;
+    let active = true;
+    fetch("/api/agents/monitor", { cache: "no-store" })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { snapshot?: AgentMonitorSnapshot } | null) => {
+        if (active && data?.snapshot) {
+          setPoolSummary(data.snapshot);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [inspectorTab, isRunningGm]);
 
   const stopPreviewAudio = useCallback(() => {
     playbackEpochRef.current += 1;
@@ -683,20 +714,50 @@ export function StudioWorkspace({
     }
   };
 
-  const requestSceneIllustration = async (scene: Scene): Promise<string> => {
+  const requestSceneIllustration = async (
+    scene: Scene,
+    forceRegenerate = false,
+    overrideMode?: SceneImageMode
+  ): Promise<{
+    imageUrl: string;
+    imageMode: SceneImageMode;
+    imageSourceLabel: string;
+  }> => {
     const curProj = projectRef.current;
-    if (scene.imageUrl) {
-      return scene.imageUrl;
+    const effectiveMode: SceneImageMode =
+      overrideMode ||
+      (scene.imageMode === "uploaded" ? "realistic" : scene.imageMode) ||
+      "realistic";
+
+    if (!forceRegenerate && scene.imageUrl) {
+      return {
+        imageUrl: scene.imageUrl,
+        imageMode: scene.imageMode || effectiveMode,
+        imageSourceLabel: scene.imageSourceLabel || "Scene Visual",
+      };
     }
+
     const promptDesc = scene.imagePrompt || scene.visualMetaphor || scene.title;
-    const cached = getCachedSceneImage(
-      curProj.topic,
-      scene.title,
-      promptDesc,
-      curProj.visualStyle
-    );
-    if (cached) {
-      return cached;
+    const cachePrompt = `${promptDesc}|${scene.componentPhotoQuery || ""}`;
+
+    if (!forceRegenerate) {
+      const cached = getCachedSceneImage(
+        curProj.topic,
+        scene.title,
+        cachePrompt,
+        curProj.visualStyle,
+        effectiveMode
+      );
+      if (cached) {
+        return {
+          imageUrl: cached,
+          imageMode: effectiveMode,
+          imageSourceLabel:
+            effectiveMode === "diagram"
+              ? "AI Shaded Component Diagram"
+              : "Cached Component Visual",
+        };
+      }
     }
 
     const res = await fetch("/api/studio/generate-scene-image", {
@@ -710,12 +771,16 @@ export function StudioWorkspace({
         sceneTitle: scene.title,
         narration: scene.narration,
         imagePrompt: promptDesc,
+        componentPhotoQuery: scene.componentPhotoQuery,
         diagramLabels: scene.diagramLabels,
         visualStyle: curProj.visualStyle,
+        imageMode: effectiveMode,
       }),
     });
     const data = (await res.json()) as {
       imageUrl?: string;
+      imageMode?: SceneImageMode;
+      imageSourceLabel?: string;
       error?: string;
     };
     if (!res.ok || !data.imageUrl) {
@@ -723,29 +788,48 @@ export function StudioWorkspace({
         data.error || `Illustration failed for ${scene.title}`
       );
     }
+
+    const resolvedMode = data.imageMode || effectiveMode;
     setCachedSceneImage(
       curProj.topic,
       scene.title,
-      promptDesc,
+      cachePrompt,
       curProj.visualStyle,
-      data.imageUrl
+      data.imageUrl,
+      resolvedMode
     );
-    return data.imageUrl;
+
+    return {
+      imageUrl: data.imageUrl,
+      imageMode: resolvedMode,
+      imageSourceLabel: data.imageSourceLabel || "Tailored Scene Visual",
+    };
   };
 
-  const handleGenerateSceneIllustration = async (scene: Scene) => {
+  const handleGenerateSceneIllustration = async (
+    scene: Scene,
+    forceRegenerate = true,
+    overrideMode?: SceneImageMode
+  ) => {
     setStudioError(null);
     setIllustratingSceneId(scene.id);
     try {
-      const imageUrl = await requestSceneIllustration(scene);
+      const res = await requestSceneIllustration(
+        scene,
+        forceRegenerate,
+        overrideMode
+      );
       const nextScenes = projectRef.current.scenes.map((s) => {
         if (s.id !== scene.id) return s;
         const usesImage =
           s.visualType === "custom_illustration" ||
-          s.visualType === "character_scene";
+          s.visualType === "character_scene" ||
+          s.visualType === "diagram_flow";
         return {
           ...s,
-          imageUrl,
+          imageUrl: res.imageUrl,
+          imageMode: res.imageMode,
+          imageSourceLabel: res.imageSourceLabel,
           visualType: usesImage ? s.visualType : ("custom_illustration" as const),
         };
       });
@@ -759,10 +843,78 @@ export function StudioWorkspace({
       setStudioError(
         err instanceof Error
           ? err.message
-          : "Failed to generate scene illustration."
+          : "Failed to generate scene visual."
       );
     } finally {
       setIllustratingSceneId(null);
+    }
+  };
+
+  const handleUploadCustomSceneImage = async (scene: Scene, file: File) => {
+    setStudioError(null);
+    setUploadingSceneId(scene.id);
+    try {
+      const dataBase64 = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => {
+          if (typeof reader.result === "string") {
+            resolve(reader.result);
+          } else {
+            reject(new Error("Could not read image file."));
+          }
+        };
+        reader.onerror = () => reject(new Error("Could not read image file."));
+        reader.readAsDataURL(file);
+      });
+
+      const res = await fetch("/api/studio/upload-scene-image", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          projectId: projectRef.current.id,
+          sceneId: scene.id,
+          dataBase64,
+        }),
+      });
+      const data = (await res.json()) as {
+        imageUrl?: string;
+        imageMode?: SceneImageMode;
+        imageSourceLabel?: string;
+        error?: string;
+      };
+      if (!res.ok || !data.imageUrl) {
+        throw new Error(data.error || "Image upload failed.");
+      }
+
+      const nextScenes = projectRef.current.scenes.map((s) => {
+        if (s.id !== scene.id) return s;
+        const usesImage =
+          s.visualType === "custom_illustration" ||
+          s.visualType === "character_scene" ||
+          s.visualType === "diagram_flow";
+        return {
+          ...s,
+          imageUrl: data.imageUrl,
+          imageMode: "uploaded" as const,
+          imageSourceLabel: data.imageSourceLabel || "Uploaded Custom Image",
+          visualType: usesImage ? s.visualType : ("custom_illustration" as const),
+        };
+      });
+      const updated = updateProjectWithSyncedCaptions(
+        { scenes: nextScenes },
+        false
+      );
+      await preloadProjectImages(updated);
+      setImageLoadTick((n) => n + 1);
+    } catch (err) {
+      setStudioError(
+        err instanceof Error ? err.message : "Failed to upload scene image."
+      );
+    } finally {
+      setUploadingSceneId(null);
+      if (fileUploadInputRef.current) {
+        fileUploadInputRef.current.value = "";
+      }
     }
   };
 
@@ -771,7 +923,8 @@ export function StudioWorkspace({
     const targets = projectRef.current.scenes.filter(
       (s) =>
         (s.visualType === "custom_illustration" ||
-          s.visualType === "character_scene") &&
+          s.visualType === "character_scene" ||
+          s.visualType === "diagram_flow") &&
         !s.imageUrl
     );
     if (targets.length === 0) return;
@@ -783,9 +936,16 @@ export function StudioWorkspace({
       for (const sc of targets) {
         setIllustratingSceneId(sc.id);
         try {
-          const imageUrl = await requestSceneIllustration(sc);
+          const imgRes = await requestSceneIllustration(sc, false);
           currentScenes = currentScenes.map((item) =>
-            item.id === sc.id ? { ...item, imageUrl } : item
+            item.id === sc.id
+              ? {
+                  ...item,
+                  imageUrl: imgRes.imageUrl,
+                  imageMode: imgRes.imageMode,
+                  imageSourceLabel: imgRes.imageSourceLabel,
+                }
+              : item
           );
           const updated = updateProjectWithSyncedCaptions(
             { scenes: currentScenes },
@@ -797,13 +957,61 @@ export function StudioWorkspace({
           setStudioError(
             err instanceof Error
               ? err.message
-              : `Failed to illustrate ${sc.title}.`
+              : `Failed to source visual for ${sc.title}.`
           );
         }
       }
     } finally {
       setIllustratingSceneId(null);
       setIsBatchIllustrating(false);
+    }
+  };
+
+  const handleRunGeneralManager = async (autoRepair = true) => {
+    if (isRunningGm || isBatchVoicing || isBatchIllustrating || isRendering) {
+      return;
+    }
+    setStudioError(null);
+    setIsRunningGm(true);
+    try {
+      const res = await fetch("/api/studio/gm-verify-and-repair", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          project: projectRef.current,
+          autoRepair,
+        }),
+      });
+      const data = (await res.json()) as {
+        project?: Project;
+        report?: GeneralManagerReport;
+        error?: string;
+      };
+      if (!res.ok || !data.report) {
+        throw new Error(data.error || "General Manager verification failed.");
+      }
+
+      const updated = updateProjectWithSyncedCaptions(
+        {
+          ...(data.project
+            ? {
+                scenes: data.project.scenes,
+                researchSummary: data.project.researchSummary,
+                researchSources: data.project.researchSources,
+              }
+            : {}),
+          gmReport: data.report,
+        },
+        true
+      );
+      await preloadProjectImages(updated);
+      setImageLoadTick((n) => n + 1);
+    } catch (err) {
+      setStudioError(
+        err instanceof Error ? err.message : "General Manager audit failed."
+      );
+    } finally {
+      setIsRunningGm(false);
     }
   };
 
@@ -1406,13 +1614,14 @@ export function StudioWorkspace({
 
         {/* Right Inspector */}
         <aside className="lg:col-span-5 bg-white border border-slate-200 rounded-xl overflow-hidden">
-          <div className="grid grid-cols-4 border-b border-slate-200 bg-slate-50/70">
+          <div className="grid grid-cols-5 border-b border-slate-200 bg-slate-50/70">
             {(
               [
                 { id: "scenes", label: "Scenes" },
                 { id: "audio", label: "Audio & Voice" },
                 { id: "captions", label: "Captions" },
                 { id: "render", label: "Render & QA" },
+                { id: "crew", label: "Crew & GM" },
               ] as const
             ).map((tab) => {
               const active = inspectorTab === tab.id;
@@ -1494,7 +1703,8 @@ export function StudioWorkspace({
                 {project.scenes.some(
                   (s) =>
                     (s.visualType === "custom_illustration" ||
-                      s.visualType === "character_scene") &&
+                      s.visualType === "character_scene" ||
+                      s.visualType === "diagram_flow") &&
                     !s.imageUrl
                 ) && (
                   <button
@@ -1506,7 +1716,7 @@ export function StudioWorkspace({
                     {isBatchIllustrating ? (
                       <>
                         <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
-                        <span>Generating missing scene illustrations...</span>
+                        <span>Sourcing missing realistic visuals...</span>
                       </>
                     ) : (
                       <>
@@ -1820,51 +2030,131 @@ export function StudioWorkspace({
                   />
                 </div>
 
-                {/* Tailored Per-Scene Visual Illustration */}
+                {/* Tailored Realistic Component Photo or Vector Visual */}
                 <div className="p-3 bg-slate-50 border border-slate-200 rounded-lg space-y-2.5">
-                  <div className="flex items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-700">
                       <ImageIcon className="w-3.5 h-3.5 text-blue-600" aria-hidden="true" />
                       <span>Tailored Scene Visual</span>
                     </span>
-                    <button
-                      type="button"
-                      disabled={
-                        illustratingSceneId === selectedScene.id ||
-                        isBatchIllustrating
-                      }
-                      onClick={() =>
-                        handleGenerateSceneIllustration(selectedScene)
-                      }
-                      className="inline-flex items-center gap-1 text-xs font-semibold text-blue-600 hover:text-blue-800 disabled:opacity-50 cursor-pointer"
-                    >
-                      {illustratingSceneId === selectedScene.id ? (
-                        <>
+                    <div className="flex items-center gap-2">
+                      <input
+                        ref={fileUploadInputRef}
+                        type="file"
+                        accept="image/png,image/jpeg,image/webp,image/svg+xml"
+                        className="hidden"
+                        onChange={(e) => {
+                          const file = e.target.files?.[0];
+                          if (file && selectedScene) {
+                            void handleUploadCustomSceneImage(selectedScene, file);
+                          }
+                        }}
+                      />
+                      <button
+                        type="button"
+                        disabled={
+                          uploadingSceneId === selectedScene.id ||
+                          illustratingSceneId === selectedScene.id
+                        }
+                        onClick={() => fileUploadInputRef.current?.click()}
+                        className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold text-slate-700 bg-white border border-slate-200 hover:bg-slate-100 rounded cursor-pointer disabled:opacity-50"
+                      >
+                        {uploadingSceneId === selectedScene.id ? (
                           <Loader2 className="w-3 h-3 animate-spin" aria-hidden="true" />
-                          <span>Generating...</span>
-                        </>
-                      ) : (
-                        <>
-                          <Sparkles className="w-3 h-3" aria-hidden="true" />
-                          <span>
-                            {selectedScene.imageUrl
-                              ? "Regenerate Visual"
-                              : "Generate Visual"}
-                          </span>
-                        </>
-                      )}
-                    </button>
+                        ) : (
+                          <Upload className="w-3 h-3" aria-hidden="true" />
+                        )}
+                        <span>Upload Photo</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={
+                          illustratingSceneId === selectedScene.id ||
+                          isBatchIllustrating ||
+                          uploadingSceneId === selectedScene.id
+                        }
+                        onClick={() =>
+                          handleGenerateSceneIllustration(selectedScene, true)
+                        }
+                        className="inline-flex items-center gap-1 text-xs font-semibold text-blue-600 hover:text-blue-800 disabled:opacity-50 cursor-pointer"
+                      >
+                        {illustratingSceneId === selectedScene.id ? (
+                          <>
+                            <Loader2 className="w-3 h-3 animate-spin" aria-hidden="true" />
+                            <span>Sourcing...</span>
+                          </>
+                        ) : (
+                          <>
+                            <Sparkles className="w-3 h-3" aria-hidden="true" />
+                            <span>
+                              {selectedScene.imageUrl
+                                ? "Regenerate Visual"
+                                : "Generate Visual"}
+                            </span>
+                          </>
+                        )}
+                      </button>
+                    </div>
                   </div>
 
                   {selectedScene.imageUrl && (
-                    <div className="bg-white border border-slate-200 rounded-md overflow-hidden p-1.5 flex items-center justify-center">
-                      <img
-                        src={selectedScene.imageUrl}
-                        alt={selectedScene.title}
-                        className="w-full max-h-36 object-contain"
-                      />
+                    <div className="bg-white border border-slate-200 rounded-md overflow-hidden p-1.5 space-y-1">
+                      <div className="flex items-center justify-center">
+                        <img
+                          src={selectedScene.imageUrl}
+                          alt={selectedScene.title}
+                          className="w-full max-h-36 object-contain"
+                        />
+                      </div>
+                      {selectedScene.imageSourceLabel && (
+                        <div className="text-[11px] font-medium text-slate-500 text-center truncate">
+                          {selectedScene.imageSourceLabel}
+                        </div>
+                      )}
                     </div>
                   )}
+
+                  <div className="grid grid-cols-2 gap-2">
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                        Visual Source Mode
+                      </label>
+                      <select
+                        value={
+                          selectedScene.imageMode === "uploaded"
+                            ? "realistic"
+                            : selectedScene.imageMode || "realistic"
+                        }
+                        onChange={(e) => {
+                          const mode = e.target.value as SceneImageMode;
+                          handleUpdateScene(selectedScene.id, {
+                            imageMode: mode,
+                          });
+                        }}
+                        className="w-full px-2 py-1.5 text-xs bg-white border border-slate-200 rounded-md"
+                      >
+                        <option value="realistic">Realistic Photo</option>
+                        <option value="auto">Auto (Photo / Diagram)</option>
+                        <option value="diagram">Shaded Diagram SVG</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                        Component Search Query
+                      </label>
+                      <input
+                        type="text"
+                        value={selectedScene.componentPhotoQuery || ""}
+                        onChange={(e) =>
+                          handleUpdateScene(selectedScene.id, {
+                            componentPhotoQuery: e.target.value,
+                          })
+                        }
+                        placeholder="e.g. electrolytic capacitor"
+                        className="w-full px-2 py-1.5 text-xs bg-white border border-slate-200 rounded-md"
+                      />
+                    </div>
+                  </div>
 
                   <div>
                     <label className="block text-[11px] font-semibold text-slate-600 mb-1">
@@ -1882,7 +2172,7 @@ export function StudioWorkspace({
                           imagePrompt: e.target.value,
                         })
                       }
-                      placeholder="Describe the exact diagram, object, or illustration for this scene..."
+                      placeholder="Describe the exact component, physical device, or cutaway diagram for this scene..."
                       className="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-200 rounded-md"
                     />
                   </div>
@@ -2491,6 +2781,221 @@ export function StudioWorkspace({
                               aria-label="Needs attention"
                             />
                           )}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {inspectorTab === "crew" && (
+              <div className="space-y-4">
+                <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-lg space-y-2.5">
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-900">
+                        <ShieldCheck
+                          className="w-4 h-4 text-emerald-600"
+                          aria-hidden="true"
+                        />
+                        <span>General Manager &amp; Specialist Agent Crew</span>
+                      </div>
+                      <p className="text-xs text-slate-500 mt-0.5">
+                        Each task runs on a dedicated specialist agent. The General Manager verifies all deliverables and restarts only missing or incomplete work.
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2 pt-1">
+                    <div className="p-2 bg-white border border-slate-200 rounded text-xs">
+                      <div className="font-semibold text-slate-800">
+                        1. Research Agent
+                      </div>
+                      <div className="text-[11px] text-slate-500">
+                        Fact grounding &amp; component specs
+                      </div>
+                    </div>
+                    <div className="p-2 bg-white border border-slate-200 rounded text-xs">
+                      <div className="font-semibold text-slate-800">
+                        2. Storyboard Agent
+                      </div>
+                      <div className="text-[11px] text-slate-500">
+                        Scripts, pacing &amp; visual prompts
+                      </div>
+                    </div>
+                    <div className="p-2 bg-white border border-slate-200 rounded text-xs">
+                      <div className="font-semibold text-slate-800">
+                        3. Image Agent
+                      </div>
+                      <div className="text-[11px] text-slate-500">
+                        Realistic photos &amp; shaded SVG
+                      </div>
+                    </div>
+                    <div className="p-2 bg-white border border-slate-200 rounded text-xs">
+                      <div className="font-semibold text-slate-800">
+                        4. Voiceover Agent
+                      </div>
+                      <div className="text-[11px] text-slate-500">
+                        Speech WAV &amp; lip-sync envelope
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap gap-2 pt-1">
+                    <button
+                      type="button"
+                      disabled={
+                        isRunningGm ||
+                        isBatchVoicing ||
+                        isBatchIllustrating ||
+                        isRendering
+                      }
+                      onClick={() => handleRunGeneralManager(true)}
+                      className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 disabled:bg-slate-400 rounded-lg cursor-pointer"
+                    >
+                      {isRunningGm ? (
+                        <>
+                          <Loader2
+                            className="w-3.5 h-3.5 animate-spin"
+                            aria-hidden="true"
+                          />
+                          <span>Verifying &amp; Restarting Agents...</span>
+                        </>
+                      ) : (
+                        <>
+                          <ShieldCheck className="w-3.5 h-3.5" aria-hidden="true" />
+                          <span>Verify &amp; Auto-Fix Incomplete Work</span>
+                        </>
+                      )}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isRunningGm}
+                      onClick={() => handleRunGeneralManager(false)}
+                      className="inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold text-slate-700 bg-white border border-slate-200 hover:bg-slate-100 rounded-lg whitespace-nowrap shrink-0 cursor-pointer"
+                    >
+                      <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>Audit Only</span>
+                    </button>
+                  </div>
+
+                  <div className="pt-2 border-t border-slate-200 flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <div className="text-slate-600 font-mono tabular-nums">
+                      {poolSummary
+                        ? `${poolSummary.healthySlots}/${poolSummary.totalSlots} slots healthy · ${poolSummary.totalCreditsUsed}/${poolSummary.totalCreditBudget} cr · ${poolSummary.totalRotations} rotations`
+                        : "Live credit & slot queue active"}
+                    </div>
+                    {onOpenMonitor && (
+                      <button
+                        type="button"
+                        onClick={onOpenMonitor}
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-lg whitespace-nowrap shrink-0 cursor-pointer"
+                      >
+                        <Activity className="w-3.5 h-3.5" aria-hidden="true" />
+                        <span>Open Credit &amp; Queue Monitor</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {project.gmReport && (
+                  <div className="space-y-3">
+                    <div
+                      className={`p-3 border rounded-lg text-xs space-y-2 ${
+                        project.gmReport.approved
+                          ? "bg-emerald-50 border-emerald-200 text-emerald-900"
+                          : "bg-amber-50 border-amber-200 text-amber-900"
+                      }`}
+                    >
+                      <div className="flex items-start justify-between gap-2 font-semibold">
+                        <span className="inline-flex items-center gap-1.5">
+                          {project.gmReport.approved ? (
+                            <CheckCircle2
+                              className="w-4 h-4 text-emerald-600 shrink-0"
+                              aria-hidden="true"
+                            />
+                          ) : (
+                            <AlertTriangle
+                              className="w-4 h-4 text-amber-600 shrink-0"
+                              aria-hidden="true"
+                            />
+                          )}
+                          <span>{project.gmReport.summary}</span>
+                        </span>
+                      </div>
+
+                      <div className="grid grid-cols-4 gap-1.5 text-[11px] font-medium pt-1">
+                        <div className="px-2 py-1 bg-white/80 rounded border border-black/5">
+                          Research: {project.gmReport.researchOk ? "OK" : "Retry"}
+                        </div>
+                        <div className="px-2 py-1 bg-white/80 rounded border border-black/5">
+                          Script: {project.gmReport.storyboardOk ? "OK" : "Retry"}
+                        </div>
+                        <div className="px-2 py-1 bg-white/80 rounded border border-black/5">
+                          Visuals: {project.gmReport.visualsOk ? "OK" : "Retry"}
+                        </div>
+                        <div className="px-2 py-1 bg-white/80 rounded border border-black/5">
+                          Voice: {project.gmReport.voiceoversOk ? "OK" : "Pending"}
+                        </div>
+                      </div>
+                    </div>
+
+                    {project.gmReport.restartedTasks.length > 0 && (
+                      <div className="p-3 bg-blue-50/70 border border-blue-200 rounded-lg space-y-1">
+                        <div className="text-xs font-semibold text-blue-900">
+                          Agent Tasks Restarted by General Manager
+                        </div>
+                        <ul className="space-y-1 text-xs text-blue-800 list-disc list-inside">
+                          {project.gmReport.restartedTasks.map((task, idx) => (
+                            <li key={idx}>{task}</li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
+
+                    <div className="border border-slate-200 rounded-lg divide-y divide-slate-100">
+                      <div className="px-3 py-2 bg-slate-50 text-xs font-semibold text-slate-700">
+                        Per-Scene Deliverable Verification
+                      </div>
+                      {project.gmReport.sceneChecks.map((sc) => (
+                        <div
+                          key={sc.sceneId}
+                          className="px-3 py-2.5 text-xs space-y-1"
+                        >
+                          <div className="flex items-center justify-between gap-2 font-semibold text-slate-900">
+                            <span className="truncate">
+                              S{sc.sceneOrder}. {sc.sceneTitle}
+                            </span>
+                            {sc.narrationOk && sc.visualOk && sc.voiceOk ? (
+                              <CheckCircle2
+                                className="w-3.5 h-3.5 text-emerald-600 shrink-0"
+                                aria-label="All deliverables verified"
+                              />
+                            ) : (
+                              <AlertTriangle
+                                className="w-3.5 h-3.5 text-amber-600 shrink-0"
+                                aria-label="Incomplete deliverable"
+                              />
+                            )}
+                          </div>
+                          <div className="text-[11px] text-slate-600 flex flex-wrap gap-x-3 gap-y-0.5">
+                            <span>
+                              Script: {sc.narrationOk ? "OK" : "Missing"}
+                            </span>
+                            <span>
+                              Visual:{" "}
+                              {sc.visualOk
+                                ? sc.visualDetail
+                                : `Missing (${sc.visualDetail})`}
+                            </span>
+                            <span>
+                              Voice:{" "}
+                              {sc.voiceOk
+                                ? sc.voiceDetail
+                                : `Missing (${sc.voiceDetail})`}
+                            </span>
+                          </div>
                         </div>
                       ))}
                     </div>

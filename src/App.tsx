@@ -3,6 +3,7 @@ import { CharacterStudio } from "./components/CharacterStudio";
 import { DiagnosticsPanel } from "./components/DiagnosticsPanel";
 import { NewProjectWizard } from "./components/NewProjectWizard";
 import { ProjectsDashboard } from "./components/ProjectsDashboard";
+import { ShortsStudio } from "./components/ShortsStudio";
 import { StudioGuide } from "./components/StudioGuide";
 import { StudioWorkspace } from "./components/StudioWorkspace";
 import { TopNav } from "./components/TopNav";
@@ -15,7 +16,7 @@ import type {
 import { buildCaptionsFromScenes } from "./utils/captions";
 
 export default function App() {
-  const [activeSection, setActiveSection] = useState<AppSection>("studio");
+  const [activeSection, setActiveSection] = useState<AppSection>("shorts");
   const [projects, setProjects] = useState<Project[]>([]);
   const [characters, setCharacters] =
     useState<StickmanCharacter[]>(DEFAULT_CHARACTERS);
@@ -165,7 +166,7 @@ export default function App() {
     projects.find((p) => p.id === activeProjectId) || projects[0] || null;
 
   return (
-    <div className="min-h-screen flex flex-col bg-[#f6f7f9] text-slate-900">
+    <div className="min-h-screen flex flex-col bg-[#f7f7f5] text-[#121316]">
       <TopNav
         activeSection={activeSection}
         onSelectSection={setActiveSection}
@@ -175,13 +176,15 @@ export default function App() {
         }}
       />
 
-      <main className="flex-1 max-w-[1440px] w-full mx-auto px-4 sm:px-8 py-6">
+      <main className="flex-1 max-w-[1440px] w-full mx-auto px-3.5 sm:px-6 lg:px-8 pt-4 sm:pt-6 pb-20 md:pb-10">
         {!loaded ? (
-          <div className="py-20 text-center text-sm text-slate-500">
-            Loading Stickman AI Studio...
+          <div className="py-20 text-center text-sm text-[#6e737d]">
+            Loading JAVI Shorts Studio...
           </div>
         ) : (
           <>
+            {activeSection === "shorts" && <ShortsStudio />}
+
             {activeSection === "dashboard" && (
               <ProjectsDashboard
                 projects={projects}
@@ -208,29 +211,30 @@ export default function App() {
                 onChangeProject={persistProject}
                 autoTriggerProduction={autoTriggerProduction}
                 onConsumeAutoTrigger={() => setAutoTriggerProduction(false)}
+                onOpenMonitor={() => setActiveSection("diagnostics")}
               />
             )}
 
             {activeSection === "studio" && !activeProject && (
-              <div className="bg-white border border-slate-200 rounded-xl p-12 text-center space-y-3">
-                <h1 className="text-lg font-display font-semibold text-slate-900">
+              <div className="bg-white border border-[#e3e4df] rounded-xl p-10 text-center space-y-3">
+                <h1 className="text-lg font-display font-semibold text-[#121316]">
                   No active project selected
                 </h1>
-                <p className="text-sm text-slate-500">
+                <p className="text-sm text-[#6e737d]">
                   Create a new video or open the pre-built LED Resistor test project.
                 </p>
-                <div className="flex justify-center gap-3 pt-2">
+                <div className="flex flex-wrap justify-center gap-3 pt-2">
                   <button
                     type="button"
                     onClick={handleLoadLedTestProject}
-                    className="px-4 py-2 text-xs font-semibold text-blue-700 bg-blue-50 border border-blue-200 rounded-lg cursor-pointer"
+                    className="min-h-[40px] px-4 py-2 text-xs font-semibold text-[#121316] bg-[#f1f2ef] hover:bg-[#e3e4df] border border-[#e3e4df] rounded-lg cursor-pointer"
                   >
                     Open LED Resistor Test Project
                   </button>
                   <button
                     type="button"
                     onClick={() => setWizardOpen(true)}
-                    className="px-4 py-2 text-xs font-semibold text-white bg-slate-900 rounded-lg cursor-pointer"
+                    className="min-h-[40px] px-4 py-2 text-xs font-semibold text-white bg-[#15803d] hover:bg-[#166534] rounded-lg cursor-pointer"
                   >
                     New Video
                   </button>

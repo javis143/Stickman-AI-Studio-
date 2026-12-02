@@ -113,6 +113,15 @@ export interface CaptionCue {
   text: string;
 }
 
+export type SceneImageMode = "auto" | "realistic" | "diagram" | "uploaded";
+
+export type AgentRole =
+  | "researcher"
+  | "storyboarder"
+  | "visual_artist"
+  | "voice_actor"
+  | "general_manager";
+
 export interface Scene {
   id: string;
   order: number;
@@ -131,6 +140,9 @@ export interface Scene {
   visualMetaphor: string;
   modelVideoPrompt: string;
   imagePrompt?: string;
+  componentPhotoQuery?: string;
+  imageMode?: SceneImageMode;
+  imageSourceLabel?: string;
   imageUrl?: string;
   audioUrl?: string;
   audioDurationSec?: number;
@@ -140,6 +152,31 @@ export interface Scene {
 export interface ResearchSource {
   title: string;
   uri: string;
+}
+
+export interface GeneralManagerSceneCheck {
+  sceneId: string;
+  sceneOrder: number;
+  sceneTitle: string;
+  narrationOk: boolean;
+  visualOk: boolean;
+  visualDetail: string;
+  voiceOk: boolean;
+  voiceDetail: string;
+  restartedAgents: AgentRole[];
+}
+
+export interface GeneralManagerReport {
+  checkedAt: string;
+  approved: boolean;
+  summary: string;
+  researchOk: boolean;
+  storyboardOk: boolean;
+  visualsOk: boolean;
+  voiceoversOk: boolean;
+  incompleteCount: number;
+  restartedTasks: string[];
+  sceneChecks: GeneralManagerSceneCheck[];
 }
 
 export interface QaCheckItem {
@@ -194,6 +231,7 @@ export interface Project {
   captions: CaptionCue[];
   researchSummary?: string;
   researchSources?: ResearchSource[];
+  gmReport?: GeneralManagerReport;
   lastRender: RenderOutput | null;
   updatedAt: string;
 }
@@ -221,9 +259,199 @@ export interface DiagnosticsReport {
   };
 }
 
+export type AgentQueueStatus =
+  | "queued"
+  | "running"
+  | "rotated"
+  | "completed"
+  | "paused"
+  | "failed";
+
+export interface ApiSlotStatus {
+  slotId: string;
+  slotIndex: number;
+  label: string;
+  envName: string;
+  maskedKey: string;
+  status: "active" | "standby" | "cooldown" | "budget_reached";
+  isActive: boolean;
+  creditsUsed: number;
+  creditBudget: number;
+  tokensUsed: number;
+  requestsServed: number;
+  quotaHits: number;
+  cooldownUntil: string | null;
+  cooldownRemainingSec: number;
+  lastUsedAt: string | null;
+  lastError: string | null;
+}
+
+export interface AgentCreditMetric {
+  role: AgentRole | "translator";
+  name: string;
+  description: string;
+  primaryModel: string;
+  fallbackModel: string;
+  requestsCompleted: number;
+  requestsFailed: number;
+  rotationsTriggered: number;
+  promptTokens: number;
+  outputTokens: number;
+  creditsUsed: number;
+  lastModelUsed: string | null;
+  lastActiveAt: string | null;
+}
+
+export interface AgentQueueItem {
+  id: string;
+  agentRole: AgentRole | "translator";
+  agentName: string;
+  taskLabel: string;
+  status: AgentQueueStatus;
+  slotId: string;
+  slotLabel: string;
+  modelUsed: string;
+  attempts: number;
+  creditsUsed: number;
+  tokensUsed: number;
+  startedAt: string;
+  completedAt: string | null;
+  note: string | null;
+}
+
+export interface FailoverEvent {
+  id: string;
+  timestamp: string;
+  agentRole: AgentRole | "translator";
+  fromSlotLabel: string;
+  toSlotLabel: string;
+  reason: string;
+}
+
+export interface AgentMonitorSnapshot {
+  updatedAt: string;
+  activeSlotId: string | null;
+  totalSlots: number;
+  healthySlots: number;
+  totalCreditsUsed: number;
+  totalCreditBudget: number;
+  totalTokensUsed: number;
+  totalRotations: number;
+  slots: ApiSlotStatus[];
+  agents: AgentCreditMetric[];
+  queue: AgentQueueItem[];
+  failoverEvents: FailoverEvent[];
+}
+
+export type ShortsJobStatus =
+  | "queued"
+  | "script_generated"
+  | "scenes_generated"
+  | "rendering"
+  | "quality_check"
+  | "ready_to_download"
+  | "failed"
+  | "approved";
+
+export interface ShortsScenePlan {
+  id: string;
+  order: number;
+  title: string;
+  narration: string;
+  durationSec: number;
+  startSec: number;
+  endSec: number;
+  visualType: string;
+  characterAction: string;
+  characterEmotion: string;
+  cameraMotion: string;
+  transition: string;
+  sfx: string;
+  headline: string;
+  diagramLabels: string[];
+  visualMetaphor: string;
+  visualInstructions: string;
+  componentPhotoQuery?: string;
+  imageUrl?: string;
+  audioUrl?: string;
+  audioDurationSec?: number;
+  speechEnvelope?: number[];
+}
+
+export interface ShortsQaCheck {
+  id: string;
+  label: string;
+  passed: boolean;
+  detail: string;
+}
+
+export interface ShortsVideoJob {
+  videoNumber: number;
+  day: number;
+  slotOfDay: 1 | 2;
+  topic: string;
+  description: string;
+  fileSlug: string;
+  outputFilename: string;
+  status: ShortsJobStatus;
+  attempts: number;
+  lastError: string | null;
+  scriptTitle: string | null;
+  hookSummary: string | null;
+  researchSummary: string | null;
+  scenes: ShortsScenePlan[];
+  mp4Url: string | null;
+  thumbnailUrl: string | null;
+  audioUrl: string | null;
+  durationSec: number | null;
+  width: number | null;
+  height: number | null;
+  fps: number | null;
+  videoCodec: string | null;
+  audioCodec: string | null;
+  fileSizeBytes: number | null;
+  qaPassed: boolean;
+  qaChecks: ShortsQaCheck[];
+  createdAt: string;
+  updatedAt: string;
+  completedAt: string | null;
+  approvedAt: string | null;
+}
+
+export interface ShortsScheduleConfig {
+  enabled: boolean;
+  paused: boolean;
+  prototypeApproved: boolean;
+  timezone: string;
+  slot1Time: string;
+  slot2Time: string;
+  targetDurationSec: number;
+  targetWidth: number;
+  targetHeight: number;
+  characterRefUrl: string;
+  characterApproved: boolean;
+  lastTickAt: string | null;
+  lastRunSlotKey: string | null;
+}
+
+export interface ShortsDashboardState {
+  schedule: ShortsScheduleConfig;
+  jobs: ShortsVideoJob[];
+  activeJobNumber: number | null;
+  doualaClock: {
+    timezone: string;
+    dateStr: string;
+    timeStr: string;
+    minutesOfDay: number;
+    formattedDisplay: string;
+  };
+}
+
 export type AppSection =
+  | "shorts"
   | "dashboard"
   | "studio"
   | "characters"
   | "diagnostics"
   | "guide";
+

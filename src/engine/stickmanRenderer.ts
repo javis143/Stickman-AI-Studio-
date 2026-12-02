@@ -234,6 +234,31 @@ function drawStickman(
     ctx.restore();
   }
 
+  // Iconic green tie and collar for Javi
+  if (char.id === "char-javi") {
+    ctx.save();
+    ctx.strokeStyle = char.strokeColor || "#0F172A";
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.moveTo(-7, shoulderY + 2);
+    ctx.lineTo(0, shoulderY + 10);
+    ctx.lineTo(7, shoulderY + 2);
+    ctx.stroke();
+
+    ctx.fillStyle = "#22C55E";
+    ctx.strokeStyle = char.strokeColor || "#0F172A";
+    ctx.lineWidth = 2.2;
+    ctx.beginPath();
+    ctx.moveTo(0, shoulderY + 6);
+    ctx.lineTo(7, shoulderY + 18);
+    ctx.lineTo(0, shoulderY + 34);
+    ctx.lineTo(-7, shoulderY + 18);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+  }
+
   // Arms
   let lElbowX = -24;
   let lElbowY = shoulderY + 24;
@@ -366,8 +391,18 @@ function drawStickman(
 
   // Hair
   ctx.strokeStyle = char.strokeColor;
-  ctx.lineWidth = Math.max(2.5, lw * 0.8);
-  if (char.hair === "spiky") {
+  ctx.lineWidth = Math.max(2.6, lw * 0.85);
+  if (char.id === "char-javi") {
+    // Signature 3 short black hair strokes on top crown matching JAVI reference
+    ctx.beginPath();
+    ctx.moveTo(-10, headY - 23);
+    ctx.quadraticCurveTo(-5, headY - 35, 3, headY - 30);
+    ctx.moveTo(-3, headY - 24);
+    ctx.quadraticCurveTo(3, headY - 37, 11, headY - 29);
+    ctx.moveTo(5, headY - 22);
+    ctx.quadraticCurveTo(12, headY - 33, 18, headY - 25);
+    ctx.stroke();
+  } else if (char.hair === "spiky") {
     ctx.beginPath();
     ctx.moveTo(-14, headY - 21);
     ctx.lineTo(-8, headY - 34);
@@ -596,12 +631,7 @@ function drawSceneVisuals(
   const cy = boxY + boxH / 2;
   const progress = Math.min(1, localTime / Math.max(0.5, sceneDur));
 
-  const customImg =
-    scene.imageUrl &&
-    (scene.visualType === "custom_illustration" ||
-      scene.visualType === "character_scene")
-      ? getOrLoadSceneImage(scene.imageUrl)
-      : null;
+  const customImg = scene.imageUrl ? getOrLoadSceneImage(scene.imageUrl) : null;
 
   if (customImg) {
     const pad = 14;
@@ -614,22 +644,22 @@ function drawSceneVisuals(
 
     ctx.save();
     ctx.globalAlpha = enterAlpha;
-    ctx.fillStyle = style.surface;
+    ctx.fillStyle = "#FFFFFF";
     ctx.strokeStyle = style.accent;
     ctx.lineWidth = 3;
     drawRoundedRect(ctx, cardX, cardY, cardW, cardH, 16);
     ctx.fill();
     ctx.stroke();
 
-    // Clip to rounded stage card and fit custom SVG illustration cleanly
+    // Clip to rounded stage card and fit realistic component photo or SVG diagram cleanly
     ctx.beginPath();
     ctx.roundRect(cardX + 4, cardY + 4, cardW - 8, cardH - 8, 12);
     ctx.clip();
 
     const iw = customImg.naturalWidth || 800;
     const ih = customImg.naturalHeight || 500;
-    const innerW = cardW - 16;
-    const innerH = cardH - 16;
+    const innerW = cardW - 14;
+    const innerH = cardH - 14;
     const fitScale = Math.min(innerW / iw, innerH / ih) * pulseScale;
     const drawW = iw * fitScale;
     const drawH = ih * fitScale;

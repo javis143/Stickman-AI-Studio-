@@ -1,9 +1,27 @@
-import { GoogleGenAI, ThinkingLevel, Type } from "@google/genai";
+import { ThinkingLevel, Type } from "@google/genai";
+import { ZipArchive, type ArchiverError } from "archiver";
 import dotenv from "dotenv";
 import express from "express";
 import fs from "fs";
 import path from "path";
 import { fileURLToPath } from "url";
+import {
+  ALLOWED_TTS_MODELS,
+  ALLOWED_VOICES,
+  type AuditProjectInput,
+  clearAgentQueueHistory,
+  extractApiError,
+  getAgentMonitorSnapshot,
+  resetAgentPoolCooldowns,
+  rotateAgentPoolSlot,
+  runGeneralManagerVerifyAndRepair,
+  runImageAgent,
+  runResearchAgent,
+  runVoiceAgent,
+  runWithAiPool,
+  sanitizeSvgMarkup,
+  updateAgentSlotBudget,
+} from "./server/agents.ts";
 import {
   encodeMp4FromFrames,
   encodeMp4FromH264Stream,
@@ -11,13 +29,25 @@ import {
   probeMp4File,
 } from "./server/ffmpeg.ts";
 import {
+  getActiveShortsJobNumber,
+  getShortsDashboardState,
+  runScheduledDoualaTick,
+  runShortProductionJob,
+  startShortsDailyScheduler,
+} from "./server/shortsPipeline.ts";
+import {
+  getShortMp4DiskPath,
+  loadShortsState,
+  saveShortsState,
+} from "./server/shortsData.ts";
+import {
   CHARACTERS_FILE,
   PROJECTS_FILE,
+  SHORTS_DIR,
   STORAGE_ROOT,
   ensureStorageDirs,
   getRenderJobDir,
   readJsonStore,
-  saveAudioFile,
   saveImageFile,
   writeJsonStore,
 } from "./server/storage.ts";
@@ -26,176 +56,6 @@ dotenv.config();
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
-
-const ALLOWED_TTS_MODELS = new Set([
-  "gemini-3.8-flash-tts",
-  "gemini-3.8-flash-lite-tts",
-]);
-
-const ALLOWED_VOICES = new Set(["Puck", "Charon", "Kore", "Fenrir", "Zephyr"]);
-
-function getGenAIClient(apiVersion = "v1beta"): GoogleGenAI {
-  const apiKey = process.env.GEMINI_API_KEY;
-  if (!apiKey || apiKey === "MY_GEMINI_API_KEY") {
-    throw new Error(
-      "GEMINI_API_KEY is not configured. Please verify your key in Settings > Secrets."
-    );
-  }
-  return new GoogleGenAI({
-    apiKey,
-    apiVersion,
-    httpOptions: {
-      headers: {
-        "User-Agent": "aistudio-build",
-      },
-    },
-  });
-}
-
-function wrapPcmAsWav(pcmBuffer: Buffer, sampleRate = 24000): Buffer {
-  const numChannels = 1;
-  const bitsPerSample = 16;
-  const byteRate = (sampleRate * numChannels * bitsPerSample) / 8;
-  const blockAlign = (numChannels * bitsPerSample) / 8;
-  const dataSize = pcmBuffer.length;
-  const header = Buffer.alloc(44);
-
-  header.write("RIFF", 0);
-  header.writeUInt32LE(36 + dataSize, 4);
-  header.write("WAVE", 8);
-  header.write("fmt ", 12);
-  header.writeUInt32LE(16, 16);
-  header.writeUInt16LE(1, 20);
-  header.writeUInt16LE(numChannels, 22);
-  header.writeUInt32LE(sampleRate, 24);
-  header.writeUInt32LE(byteRate, 28);
-  header.writeUInt16LE(blockAlign, 32);
-  header.writeUInt16LE(bitsPerSample, 34);
-  header.write("data", 36);
-  header.writeUInt32LE(dataSize, 40);
-
-  return Buffer.concat([header, pcmBuffer]);
-}
-
-function ensureWavBuffer(rawBuffer: Buffer): {
-  wavBuffer: Buffer;
-  sampleRate: number;
-  durationSeconds: number;
-} {
-  const isRiffWav =
-    rawBuffer.length >= 44 &&
-    rawBuffer.subarray(0, 4).toString("ascii") === "RIFF" &&
-    rawBuffer.subarray(8, 12).toString("ascii") === "WAVE";
-
-  const wavBuffer = isRiffWav ? rawBuffer : wrapPcmAsWav(rawBuffer, 24000);
-  const sampleRate = wavBuffer.readUInt32LE(24) || 24000;
-  const byteRate = wavBuffer.readUInt32LE(28) || 48000;
-  const dataLength = Math.max(0, wavBuffer.length - 44);
-  const durationSeconds = byteRate > 0 ? dataLength / byteRate : 0;
-
-  return { wavBuffer, sampleRate, durationSeconds };
-}
-
-function computeWavEnvelope(wavBuffer: Buffer, hz = 20): number[] {
-  if (wavBuffer.length <= 44) return [];
-  const sampleRate = wavBuffer.readUInt32LE(24) || 24000;
-  const pcmBytes = wavBuffer.length - 44;
-  const totalSamples = Math.floor(pcmBytes / 2);
-  const windowSize = Math.max(1, Math.floor(sampleRate / hz));
-  const envelope: number[] = [];
-
-  for (let i = 0; i < totalSamples; i += windowSize) {
-    const end = Math.min(totalSamples, i + windowSize);
-    let sumSq = 0;
-    for (let j = i; j < end; j++) {
-      const sample = wavBuffer.readInt16LE(44 + j * 2) / 32768;
-      sumSq += sample * sample;
-    }
-    const rms = Math.sqrt(sumSq / Math.max(1, end - i));
-    // Boost conversational speech RMS into expressive 0..1 range
-    envelope.push(Math.min(1, Math.round(rms * 4.2 * 1000) / 1000));
-  }
-  return envelope;
-}
-
-async function withRetry<T>(fn: () => Promise<T>, maxAttempts = 3): Promise<T> {
-  let lastErr: unknown;
-  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-    try {
-      return await fn();
-    } catch (err) {
-      lastErr = err;
-      const msg = err instanceof Error ? err.message.toLowerCase() : "";
-      const isTransient =
-        msg.includes("503") ||
-        msg.includes("unavailable") ||
-        msg.includes("high demand") ||
-        msg.includes("econnreset");
-      if (!isTransient || attempt === maxAttempts) {
-        throw err;
-      }
-      await new Promise((r) => setTimeout(r, attempt * 900));
-    }
-  }
-  throw lastErr;
-}
-
-function extractApiError(err: unknown): {
-  status: number;
-  message: string;
-  retryAfterSeconds?: number;
-} {
-  const raw =
-    err instanceof Error ? err.message : "Operation failed unexpectedly.";
-  let message = raw;
-  try {
-    const parsed = JSON.parse(raw) as { error?: { message?: string } };
-    if (parsed?.error?.message) {
-      message = parsed.error.message;
-    }
-  } catch {
-    // keep raw message
-  }
-
-  const lower = message.toLowerCase();
-
-  if (lower.includes("api_key_invalid") || lower.includes("permission_denied")) {
-    return {
-      status: 403,
-      message:
-        "Gemini API key was rejected or lacks permission. Please verify your key in Settings > Secrets.",
-    };
-  }
-  if (
-    lower.includes("resource_exhausted") ||
-    lower.includes("quota") ||
-    lower.includes("rate limit") ||
-    lower.includes("429")
-  ) {
-    const retryMatch = message.match(/retry in\s+([\d.]+)s/i);
-    const retryAfterSeconds = retryMatch
-      ? Math.max(5, Math.min(90, Math.ceil(Number(retryMatch[1]))))
-      : undefined;
-    return {
-      status: 429,
-      message: retryAfterSeconds
-        ? `Gemini TTS rate limit reached. Retrying automatically in ${retryAfterSeconds}s.`
-        : "Rate limit or quota reached for Gemini API. Wait a moment and retry.",
-      retryAfterSeconds,
-    };
-  }
-  if (lower.includes("unavailable") || lower.includes("high demand")) {
-    return {
-      status: 503,
-      message:
-        "Gemini model is temporarily busy due to high demand. Please try again in a few seconds.",
-    };
-  }
-  if (lower.includes("not configured")) {
-    return { status: 500, message };
-  }
-  return { status: 500, message };
-}
 
 async function createApp() {
   ensureStorageDirs();
@@ -250,6 +110,118 @@ async function createApp() {
     } catch (err) {
       res.status(500).json({
         error: err instanceof Error ? err.message : "Diagnostics failed",
+      });
+    }
+  });
+
+  // Agent Credit Usage & Persistent Fallback Queue Monitoring APIs
+  app.get("/api/agents/monitor", (_req, res) => {
+    try {
+      res.setHeader("Cache-Control", "no-store");
+      res.json({ snapshot: getAgentMonitorSnapshot() });
+    } catch (err) {
+      res.status(500).json({
+        error:
+          err instanceof Error ? err.message : "Failed to load agent monitor.",
+      });
+    }
+  });
+
+  app.post("/api/agents/pool/rotate", (req, res) => {
+    try {
+      const body = (req.body || {}) as { targetSlotId?: unknown };
+      let targetSlotId: string | undefined;
+      if (body.targetSlotId !== undefined && body.targetSlotId !== null) {
+        if (
+          typeof body.targetSlotId !== "string" ||
+          !body.targetSlotId.trim()
+        ) {
+          res.status(400).json({ error: "Invalid targetSlotId provided." });
+          return;
+        }
+        targetSlotId = body.targetSlotId.trim();
+      }
+      const result = rotateAgentPoolSlot(targetSlotId);
+      if (targetSlotId && !result.ok) {
+        res.status(404).json({ error: "Target API slot not found." });
+        return;
+      }
+      res.json(result);
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : "Slot rotation failed.",
+      });
+    }
+  });
+
+  app.post("/api/agents/pool/reset-cooldown", (req, res) => {
+    try {
+      const body = (req.body || {}) as {
+        slotId?: unknown;
+        resetCredits?: unknown;
+      };
+      let slotId: string | undefined;
+      if (body.slotId !== undefined && body.slotId !== null) {
+        if (typeof body.slotId !== "string" || !body.slotId.trim()) {
+          res.status(400).json({ error: "Invalid slotId provided." });
+          return;
+        }
+        slotId = body.slotId.trim();
+      }
+      const resetCredits = body.resetCredits === true;
+      const snapshot = resetAgentPoolCooldowns(slotId, resetCredits);
+      res.json({ ok: true, snapshot });
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : "Failed to reset cooldowns.",
+      });
+    }
+  });
+
+  app.post("/api/agents/pool/budget", (req, res) => {
+    try {
+      const body = (req.body || {}) as {
+        slotId?: unknown;
+        creditBudget?: unknown;
+      };
+      const slotId = typeof body.slotId === "string" ? body.slotId.trim() : "";
+      const creditBudget = Number(body.creditBudget);
+      if (
+        !slotId ||
+        !Number.isFinite(creditBudget) ||
+        creditBudget < 100 ||
+        creditBudget > 1000000
+      ) {
+        res.status(400).json({
+          error:
+            "Provide a valid slotId and a numeric creditBudget between 100 and 1,000,000.",
+        });
+        return;
+      }
+      const result = updateAgentSlotBudget(slotId, Math.round(creditBudget));
+      if (!result.ok) {
+        res.status(404).json({ error: "API slot not found." });
+        return;
+      }
+      res.json(result);
+    } catch (err) {
+      res.status(500).json({
+        error:
+          err instanceof Error
+            ? err.message
+            : "Failed to update slot credit budget.",
+      });
+    }
+  });
+
+  app.post("/api/agents/queue/clear", (_req, res) => {
+    try {
+      const snapshot = clearAgentQueueHistory();
+      res.json({ ok: true, snapshot });
+    } catch (err) {
+      res.status(500).json({
+        error:
+          err instanceof Error ? err.message : "Failed to clear queue history.",
       });
     }
   });
@@ -331,6 +303,267 @@ async function createApp() {
     res.json({ ok: true });
   });
 
+  // ---------------- JAVI Shorts Studio (60-Video Queue & Daily Scheduler) ----------------
+  app.get("/api/shorts/state", (_req, res) => {
+    try {
+      res.setHeader("Cache-Control", "no-store");
+      res.json(getShortsDashboardState());
+    } catch (err) {
+      res.status(500).json({
+        error:
+          err instanceof Error
+            ? err.message
+            : "Failed to load JAVI Shorts queue state.",
+      });
+    }
+  });
+
+  app.patch("/api/shorts/schedule", (req, res) => {
+    try {
+      const body = (req.body || {}) as {
+        enabled?: unknown;
+        paused?: unknown;
+        timezone?: unknown;
+        slot1Time?: unknown;
+        slot2Time?: unknown;
+        characterApproved?: unknown;
+      };
+      const state = loadShortsState();
+
+      if (typeof body.enabled === "boolean") {
+        if (body.enabled && !state.schedule.prototypeApproved) {
+          res.status(400).json({
+            error:
+              "Approve the Video 1 prototype before enabling the full 60-video schedule.",
+          });
+          return;
+        }
+        state.schedule.enabled = body.enabled;
+      }
+
+      if (typeof body.paused === "boolean") {
+        state.schedule.paused = body.paused;
+      }
+
+      if (typeof body.characterApproved === "boolean") {
+        state.schedule.characterApproved = body.characterApproved;
+      }
+
+      if (typeof body.timezone === "string" && body.timezone.trim()) {
+        const tz = body.timezone.trim();
+        try {
+          new Intl.DateTimeFormat("en-GB", { timeZone: tz }).format(new Date());
+          state.schedule.timezone = tz;
+        } catch {
+          res.status(400).json({ error: `Unsupported timezone: ${tz}` });
+          return;
+        }
+      }
+
+      const hhmmRegex = /^([01]\d|2[0-3]):[0-5]\d$/;
+      if (typeof body.slot1Time === "string") {
+        if (!hhmmRegex.test(body.slot1Time.trim())) {
+          res.status(400).json({ error: "Slot 1 time must be HH:MM (24-hour)." });
+          return;
+        }
+        state.schedule.slot1Time = body.slot1Time.trim();
+      }
+      if (typeof body.slot2Time === "string") {
+        if (!hhmmRegex.test(body.slot2Time.trim())) {
+          res.status(400).json({ error: "Slot 2 time must be HH:MM (24-hour)." });
+          return;
+        }
+        state.schedule.slot2Time = body.slot2Time.trim();
+      }
+
+      saveShortsState(state);
+      res.json(getShortsDashboardState());
+    } catch (err) {
+      res.status(500).json({
+        error:
+          err instanceof Error
+            ? err.message
+            : "Failed to update Shorts schedule.",
+      });
+    }
+  });
+
+  app.post("/api/shorts/generate/:videoNumber", async (req, res) => {
+    const videoNumber = Number(req.params.videoNumber);
+    if (!Number.isInteger(videoNumber) || videoNumber < 1 || videoNumber > 60) {
+      res.status(400).json({ error: "Video number must be between 1 and 60." });
+      return;
+    }
+
+    const currentActive = getActiveShortsJobNumber();
+    if (currentActive !== null) {
+      res.status(409).json({
+        error: `Video #${String(currentActive).padStart(
+          2,
+          "0"
+        )} is currently running. Wait for it to finish before starting another.`,
+      });
+      return;
+    }
+
+    const waitMode = req.query.wait === "1";
+    if (waitMode) {
+      try {
+        const job = await runShortProductionJob(videoNumber);
+        res.json({ job, ...getShortsDashboardState() });
+      } catch (err) {
+        const { status, message } = extractApiError(err);
+        res.status(status).json({ error: message, ...getShortsDashboardState() });
+      }
+      return;
+    }
+
+    // Trigger in background so Android browsers receive immediate feedback and poll cleanly
+    runShortProductionJob(videoNumber).catch((err) => {
+      console.error(
+        `[JAVI Shorts] Video #${videoNumber} error:`,
+        err instanceof Error ? err.message : err
+      );
+    });
+    res.status(202).json({ accepted: true, videoNumber, ...getShortsDashboardState() });
+  });
+
+  app.post("/api/shorts/approve/:videoNumber", (req, res) => {
+    const videoNumber = Number(req.params.videoNumber);
+    if (!Number.isInteger(videoNumber) || videoNumber < 1 || videoNumber > 60) {
+      res.status(400).json({ error: "Video number must be between 1 and 60." });
+      return;
+    }
+
+    const body = (req.body || {}) as { enableSchedule?: unknown };
+    const state = loadShortsState();
+    const job = state.jobs.find((j) => j.videoNumber === videoNumber);
+    if (!job) {
+      res.status(404).json({ error: "Video not found." });
+      return;
+    }
+    if (job.status !== "ready_to_download" && job.status !== "approved") {
+      res.status(400).json({
+        error:
+          "Only videos that passed Quality Check (Ready to download) can be approved.",
+      });
+      return;
+    }
+
+    const now = new Date().toISOString();
+    job.status = "approved";
+    job.approvedAt = job.approvedAt || now;
+    job.updatedAt = now;
+
+    if (videoNumber === 1) {
+      state.schedule.prototypeApproved = true;
+      if (body.enableSchedule === true) {
+        state.schedule.enabled = true;
+        state.schedule.paused = false;
+      }
+    }
+
+    saveShortsState(state);
+    res.json(getShortsDashboardState());
+  });
+
+  app.post("/api/shorts/upload-character", (req, res) => {
+    try {
+      const body = (req.body || {}) as { dataBase64?: unknown };
+      const rawData =
+        typeof body.dataBase64 === "string" ? body.dataBase64.trim() : "";
+      const match = rawData.match(
+        /^data:image\/(png|jpeg|jpg|webp);base64,([A-Za-z0-9+/=]+)$/i
+      );
+      if (!match) {
+        res.status(400).json({
+          error: "Upload a valid PNG, JPG, or WebP JAVI character reference.",
+        });
+        return;
+      }
+
+      const buf = Buffer.from(match[2], "base64");
+      if (buf.length < 60 || buf.length > 10 * 1024 * 1024) {
+        res
+          .status(400)
+          .json({ error: "Image size must be between 60 bytes and 10 MB." });
+        return;
+      }
+
+      const ext = match[1].toLowerCase() === "jpeg" ? "jpg" : match[1].toLowerCase();
+      const imageUrl = saveImageFile(`javi_reference_${Date.now()}.${ext}`, buf);
+      const state = loadShortsState();
+      state.schedule.characterRefUrl = imageUrl;
+      state.schedule.characterApproved = true;
+      saveShortsState(state);
+
+      res.json(getShortsDashboardState());
+    } catch (err) {
+      res.status(500).json({
+        error:
+          err instanceof Error
+            ? err.message
+            : "Failed to save character reference image.",
+      });
+    }
+  });
+
+  app.post("/api/shorts/scheduler/tick", async (_req, res) => {
+    try {
+      const tickResult = await runScheduledDoualaTick();
+      res.json({ ...tickResult, ...getShortsDashboardState() });
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : "Scheduler tick failed.",
+      });
+    }
+  });
+
+  app.get("/api/shorts/download-all.zip", (req, res) => {
+    const state = loadShortsState();
+    const resolvedShortsRoot = path.resolve(SHORTS_DIR);
+    const completed = state.jobs.filter((j) => {
+      if (j.status !== "ready_to_download" && j.status !== "approved") return false;
+      const diskPath = path.resolve(getShortMp4DiskPath(j.outputFilename));
+      return (
+        diskPath.startsWith(resolvedShortsRoot + path.sep) &&
+        fs.existsSync(diskPath) &&
+        fs.statSync(diskPath).isFile()
+      );
+    });
+
+    if (completed.length === 0) {
+      res.status(404).json({
+        error: "No completed MP4 videos are ready for ZIP export yet.",
+      });
+      return;
+    }
+
+    res.setHeader("Content-Type", "application/zip");
+    res.setHeader(
+      "Content-Disposition",
+      'attachment; filename="JAVI_Shorts_Bundle.zip"'
+    );
+    res.setHeader("Cache-Control", "no-store");
+
+    const archive = new ZipArchive({ zlib: { level: 1 } });
+    archive.on("error", (err: ArchiverError) => {
+      if (!res.headersSent) {
+        res.status(500).json({ error: err.message });
+      } else {
+        res.destroy();
+      }
+    });
+    archive.pipe(res);
+
+    for (const job of completed) {
+      const diskPath = path.resolve(getShortMp4DiskPath(job.outputFilename));
+      archive.file(diskPath, { name: job.outputFilename });
+    }
+
+    archive.finalize();
+  });
+
   // Persistent Character Library CRUD
   app.get("/api/characters", (_req, res) => {
     const characters = readJsonStore<unknown[]>(CHARACTERS_FILE, []);
@@ -367,39 +600,7 @@ async function createApp() {
     res.json({ ok: true });
   });
 
-  // Helper to ensure SVG illustrations are strictly self-contained and safe for Canvas export
-  function sanitizeSvgMarkup(raw: string): string | null {
-    const trimmed = raw.trim();
-    const match = trimmed.match(/<svg[\s\S]*?<\/svg>/i);
-    if (!match) return null;
-    let svg = match[0];
-    // Remove script, foreignObject, event handlers, and external URLs so canvas is never tainted
-    svg = svg.replace(/<script[\s\S]*?<\/script>/gi, "");
-    svg = svg.replace(/<foreignObject[\s\S]*?<\/foreignObject>/gi, "");
-    svg = svg.replace(/\son[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, "");
-    svg = svg.replace(/javascript:/gi, "");
-    svg = svg.replace(/https?:\/\/[^"'\s)]+/gi, "");
-    // Ensure xmlns and viewBox attributes exist on root <svg>
-    svg = svg.replace(/^<svg([^>]*)>/i, (_full, attrs: string) => {
-      let nextAttrs = attrs;
-      if (!/xmlns\s*=/i.test(nextAttrs)) {
-        nextAttrs += ' xmlns="http://www.w3.org/2000/svg"';
-      }
-      if (!/viewBox\s*=/i.test(nextAttrs)) {
-        nextAttrs += ' viewBox="0 0 800 500"';
-      }
-      if (!/width\s*=/i.test(nextAttrs)) {
-        nextAttrs += ' width="800"';
-      }
-      if (!/height\s*=/i.test(nextAttrs)) {
-        nextAttrs += ' height="500"';
-      }
-      return `<svg${nextAttrs}>`;
-    });
-    return svg;
-  }
-
-  // AI Research + Script + Storyboard Generation (gemini-4-hydrogen + Google Search Grounding)
+  // AI Research Agent + Storyboard Agent (gemini-4-hydrogen + Google Search Grounding)
   app.post("/api/studio/generate-plan", async (req, res) => {
     try {
       const body = (req.body || {}) as {
@@ -432,96 +633,14 @@ async function createApp() {
       );
       const targetWords = Math.round((targetDurationSec / 60) * 150);
 
-      const ai = getGenAIClient();
+      // Step 1: Dedicated Research Agent
+      const { researchSummary, researchSources } = await runResearchAgent({
+        topic,
+        sourceText,
+        audience: body.audience,
+      });
 
-      // Step 1: Topic Research with Google Search Grounding
-      let researchSummary = "";
-      let researchSources: Array<{ title: string; uri: string }> = [];
-      try {
-        const researchPrompt = `Research the following video topic thoroughly so our educational animation is factually accurate, concrete, and tailored to this exact subject.
-Topic: ${topic || "See source notes"}
-User notes/description: ${sourceText || "None provided"}
-Target Audience: ${body.audience || "Beginners and curious general viewers"}
-
-Provide a concise factual brief covering:
-1. Core mechanism / how it works step-by-step
-2. Real-world components, parts, or key figures/metrics involved
-3. Specific visual diagrams or analogies that clearly explain each part
-4. Common misconceptions or mistakes to highlight.`;
-
-        const researchRes = await withRetry(() =>
-          ai.models.generateContent({
-            model: "gemini-4-hydrogen",
-            contents: researchPrompt,
-            config: {
-              tools: [{ googleSearch: {} }],
-              thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-            },
-          })
-        );
-
-        researchSummary = (researchRes.text || "").trim();
-        const chunks =
-          researchRes.candidates?.[0]?.groundingMetadata?.groundingChunks || [];
-        const seen = new Set<string>();
-        for (const ch of chunks) {
-          const uri = ch?.web?.uri;
-          const title = ch?.web?.title;
-          if (uri && !seen.has(uri)) {
-            seen.add(uri);
-            researchSources.push({
-              title: title || uri,
-              uri,
-            });
-          }
-        }
-        researchSources = researchSources.slice(0, 6);
-      } catch (searchErr) {
-        console.warn(
-          "[generate-plan] Google Search grounding skipped/unavailable, falling back to model research:",
-          searchErr instanceof Error ? searchErr.message : String(searchErr)
-        );
-      }
-
-      if (!researchSummary) {
-        try {
-          const fallbackResearchPrompt = `Create a factual, concrete technical & visual research brief for an educational explainer video.
-Topic: ${topic || "See source notes"}
-User notes/description: ${sourceText || "None provided"}
-Target Audience: ${body.audience || "Beginners and curious general viewers"}
-
-Cover concisely in 4 short labeled sections:
-1. Core mechanism / how it works step-by-step
-2. Real-world components, parts, or key figures/metrics involved
-3. Specific visual diagrams or analogies tailored to this subject
-4. Common misconceptions or mistakes to highlight.`;
-
-          const fallbackRes = await withRetry(() =>
-            ai.models.generateContent({
-              model: "gemini-4-hydrogen",
-              contents: fallbackResearchPrompt,
-              config: {
-                thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-              },
-            })
-          );
-          researchSummary = (fallbackRes.text || "").trim();
-        } catch {
-          try {
-            const liteRes = await withRetry(() =>
-              ai.models.generateContent({
-                model: "gemini-3.1-flash-lite",
-                contents: `Summarize the key facts, components, and best visual analogies for explaining "${topic || sourceText}" to ${body.audience || "beginners"} in 4 short bullet points.`,
-              })
-            );
-            researchSummary = (liteRes.text || "").trim();
-          } catch {
-            // Proceed even if standalone research synthesis fails
-          }
-        }
-      }
-
-      // Step 2: Structured Storyboard & Per-Scene Visual Prompts
+      // Step 2: Dedicated Storyboard & Visual Direction Agent
       const prompt = `Create a complete stickman animated explainer video production plan tailored specifically to the researched facts below.
 Topic: ${topic || "Based on provided script/article"}
 Source notes or script: ${sourceText || "None provided — use the researched facts below."}
@@ -539,11 +658,11 @@ Rules:
 1. Write crisp, high-retention spoken narration per scene grounded in the researched facts. Avoid robotic phrasing.
 2. Tailor EVERY scene's visuals and components strictly to THIS topic and description. Never reuse unrelated templates (do NOT use LED/resistor circuit visuals unless the topic is actually about LEDs/circuits/resistors!).
 3. Choose the best visualType for each scene from:
-   - "custom_illustration": bespoke topic-specific diagram/illustration tailored to this scene's exact concept (RECOMMENDED for most content scenes depicting physical systems, objects, biology, tech, finance, or step-by-step visuals)
+   - "custom_illustration": bespoke topic-specific realistic component photo or detailed cutaway diagram (RECOMMENDED for most scenes featuring physical parts, electronics, hardware, science, nature, or inventions)
    - "formula_board": whiteboard showing topic-specific equations, numbers, or rules
    - "comparison_split": side-by-side comparison using 6 diagramLabels: [Left Title, Left Metric, Left Takeaway, Right Title, Right Metric, Right Takeaway]
    - "diagram_flow": 3-step connected cause-and-effect block diagram using diagramLabels
-   - "character_scene": presenter speaking/demonstrating key ideas
+   - "character_scene": presenter speaking/demonstrating key ideas alongside an illustrated card
    - "cta_card": closing takeaway and call to action
    - "circuit_direct_led" / "circuit_series_resistor" / "water_pipe_analogy": ONLY if the topic specifically covers LEDs, resistors, or fluid flow restriction.
 4. Choose characterAction from: "idle", "walking", "pointing", "thinking", "shocked", "explaining", "celebrating", "holding_tool", "writing_board", "waving".
@@ -552,8 +671,9 @@ Rules:
 7. Choose transition from: "fade", "slide", "cut".
 8. Choose sfx from: "none", "pop", "whoosh", "spark", "ding", "warning", "click".
 9. Populate diagramLabels (3-6 short crisp labels relevant to that scene — for comparison_split provide 6 labels: Left Title, Left Value, Left Subtext, Right Title, Right Value, Right Subtext).
-10. Populate imagePrompt: a concrete, detailed visual illustration prompt describing the exact custom 2D vector diagram/illustration, objects, arrows, and callouts to draw for THIS scene.
-11. Populate modelVideoPrompt for Mode A AI video generators.`;
+10. Populate imagePrompt: a concrete, detailed visual description of the exact physical component, hardware, mechanism, and callouts for THIS scene.
+11. Populate componentPhotoQuery: a concise 2-4 word tangible physical noun phrase for looking up a real photograph of the component or subject (e.g., "electrolytic capacitor", "silicon solar cell", "brushless electric motor", "integrated circuit").
+12. Populate modelVideoPrompt for Mode A AI video generators.`;
 
       const planSchema = {
         type: Type.OBJECT,
@@ -582,6 +702,7 @@ Rules:
                 },
                 visualMetaphor: { type: Type.STRING },
                 imagePrompt: { type: Type.STRING },
+                componentPhotoQuery: { type: Type.STRING },
                 modelVideoPrompt: { type: Type.STRING },
               },
               required: [
@@ -598,6 +719,7 @@ Rules:
                 "diagramLabels",
                 "visualMetaphor",
                 "imagePrompt",
+                "componentPhotoQuery",
                 "modelVideoPrompt",
               ],
             },
@@ -607,41 +729,56 @@ Rules:
       };
 
       const systemInstruction =
-        "You are an expert stickman animation director, researcher, and educational scriptwriter. Return valid structured JSON matching the schema precisely.";
+        "You are an expert stickman animation director, storyboarder, and educational scriptwriter. Return valid structured JSON matching the schema precisely.";
 
       let response;
+      const storyboardLabel = `Storyboard: ${(topic || "Custom Script").slice(0, 48)}`;
       try {
-        response = await withRetry(() =>
-          ai.models.generateContent({
-            model: "gemini-4-hydrogen",
-            contents: prompt,
-            config: {
-              systemInstruction,
-              responseMimeType: "application/json",
-              responseSchema: planSchema,
-              thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-            },
-          })
+        response = await runWithAiPool(
+          (ai) =>
+            ai.models.generateContent({
+              model: "gemini-4-hydrogen",
+              contents: prompt,
+              config: {
+                systemInstruction,
+                responseMimeType: "application/json",
+                responseSchema: planSchema,
+                thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+              },
+            }),
+          {
+            agentRole: "storyboarder",
+            taskLabel: storyboardLabel,
+            modelName: "gemini-4-hydrogen",
+          }
         );
       } catch (primaryErr) {
         const msg =
           primaryErr instanceof Error ? primaryErr.message.toLowerCase() : "";
-        const isBusy =
+        const isTransient =
           msg.includes("503") ||
+          msg.includes("429") ||
+          msg.includes("quota") ||
           msg.includes("unavailable") ||
           msg.includes("high demand");
-        if (!isBusy) throw primaryErr;
+        if (!isTransient) throw primaryErr;
 
-        response = await withRetry(() =>
-          ai.models.generateContent({
-            model: "gemini-3.1-flash-lite",
-            contents: prompt,
-            config: {
-              systemInstruction,
-              responseMimeType: "application/json",
-              responseSchema: planSchema,
-            },
-          })
+        response = await runWithAiPool(
+          (ai) =>
+            ai.models.generateContent({
+              model: "gemini-3.1-flash-lite",
+              contents: prompt,
+              config: {
+                systemInstruction,
+                responseMimeType: "application/json",
+                responseSchema: planSchema,
+              },
+            }),
+          {
+            agentRole: "storyboarder",
+            taskLabel: `${storyboardLabel} (Fallback Model)`,
+            modelName: "gemini-3.1-flash-lite",
+          }
         );
       }
 
@@ -657,7 +794,7 @@ Rules:
     }
   });
 
-  // Per-Scene Custom Tailored Vector Illustration Generation (Free-tier compatible SVG)
+  // Specialist Image Agent: Fetches realistic verified component photos or generates rich shaded component diagrams
   app.post("/api/studio/generate-scene-image", async (req, res) => {
     try {
       const body = (req.body || {}) as {
@@ -668,8 +805,10 @@ Rules:
         sceneTitle?: string;
         narration?: string;
         imagePrompt?: string;
+        componentPhotoQuery?: string;
         diagramLabels?: string[];
         visualStyle?: string;
+        imageMode?: "auto" | "realistic" | "diagram" | "uploaded";
       };
 
       const promptDesc = (
@@ -678,105 +817,98 @@ Rules:
         body.sceneTitle ||
         ""
       ).trim();
-      if (!promptDesc) {
-        res.status(400).json({ error: "Scene description or prompt is required." });
+      const queryHint = (body.componentPhotoQuery || "").trim();
+
+      if (!promptDesc && !queryHint) {
+        res.status(400).json({ error: "Scene description or component query is required." });
         return;
       }
 
-      const stylePaletteMap: Record<string, { bg: string; ink: string; accent: string; soft: string }> = {
-        minimal_line: { bg: "#FFFFFF", ink: "#0F172A", accent: "#2563EB", soft: "#EFF6FF" },
-        classic_bw: { bg: "#FAFAFA", ink: "#111827", accent: "#111827", soft: "#E5E7EB" },
-        colorful_handdrawn: { bg: "#FFFBEB", ink: "#1E293B", accent: "#EA580C", soft: "#FEF3C7" },
-        modern_pop: { bg: "#F8FAFC", ink: "#0F172A", accent: "#7C3AED", soft: "#EDE9FE" },
-        educational_diagram: { bg: "#F0F9FF", ink: "#0C4A6E", accent: "#0284C7", soft: "#E0F2FE" },
-      };
-      const pal = stylePaletteMap[body.visualStyle || "minimal_line"] || stylePaletteMap.minimal_line;
+      const result = await runImageAgent({
+        projectId: body.projectId || "proj",
+        sceneId: body.sceneId || "scene",
+        topic: body.topic,
+        researchSummary: body.researchSummary,
+        sceneTitle: body.sceneTitle,
+        narration: body.narration,
+        imagePrompt: promptDesc || queryHint,
+        componentPhotoQuery: queryHint || undefined,
+        diagramLabels: body.diagramLabels,
+        visualStyle: body.visualStyle,
+        imageMode: body.imageMode || "auto",
+      });
 
-      const ai = getGenAIClient();
-      const svgPrompt = `Create a crisp, clean, highly informative 800x500 SVG vector illustration tailored specifically for this animated explainer video scene.
+      res.json(result);
+    } catch (err) {
+      const { status, message } = extractApiError(err);
+      res.status(status).json({ error: message });
+    }
+  });
 
-Video Topic: ${body.topic || "Educational Explainer"}
-Research Context: ${(body.researchSummary || "").slice(0, 600)}
-Scene Title: ${body.sceneTitle || "Scene"}
-Spoken Narration: ${body.narration || ""}
-Visual Direction / Prompt: ${promptDesc}
-Key Labels to Include: ${(body.diagramLabels || []).slice(0, 5).join(" | ")}
-
-Color Palette:
-- Background/Canvas: ${pal.bg}
-- Primary Ink/Stroke: ${pal.ink}
-- Accent Highlight: ${pal.accent}
-- Soft Fill: ${pal.soft}
-- Supporting semantic colors allowed (e.g. #16A34A green, #EF4444 red, #F59E0B amber, #38BDF8 sky) where helpful.
-
-SVG Requirements:
-1. Root tag MUST be <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 500" width="800" height="500">.
-2. Draw actual domain-specific shapes, mechanisms, objects, diagrams, arrows, icons, or charts matching "${promptDesc}" — NOT generic empty boxes!
-3. Include 2-4 crisp readable text labels (font-family="sans-serif", font-weight="700", font-size 18-24) placed cleanly inside shapes or beside arrows with zero overlapping text.
-4. Keep margins >= 36px from all edges so nothing is clipped.
-5. NO <script>, NO <foreignObject>, NO external URLs, NO <image> tags. Pure vector <rect>, <circle>, <ellipse>, <path>, <polygon>, <line>, <polyline>, <g>, <defs>, <text>.`;
-
-      const svgSchema = {
-        type: Type.OBJECT,
-        properties: {
-          svgMarkup: { type: Type.STRING },
-        },
-        required: ["svgMarkup"],
+  // Upload Custom Component Photo / SVG directly for a scene
+  app.post("/api/studio/upload-scene-image", (req, res) => {
+    try {
+      const body = (req.body || {}) as {
+        projectId?: string;
+        sceneId?: string;
+        dataBase64?: string;
       };
 
-      const callSvgModel = (model: string) =>
-        withRetry(() =>
-          ai.models.generateContent({
-            model,
-            contents: svgPrompt,
-            config: {
-              systemInstruction:
-                "You are a senior technical vector illustrator. Return valid JSON containing self-contained, clean 800x500 SVG markup.",
-              responseMimeType: "application/json",
-              responseSchema: svgSchema,
-              ...(model === "gemini-4-hydrogen"
-                ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } }
-                : {}),
-            },
-          })
-        );
-
-      let response;
-      try {
-        response = await callSvgModel("gemini-4-hydrogen");
-      } catch (primaryErr) {
-        const msg =
-          primaryErr instanceof Error ? primaryErr.message.toLowerCase() : "";
-        const isTransient =
-          msg.includes("503") ||
-          msg.includes("429") ||
-          msg.includes("unavailable") ||
-          msg.includes("high demand") ||
-          msg.includes("quota");
-        if (!isTransient) throw primaryErr;
-        response = await callSvgModel("gemini-3.1-flash-lite");
+      const rawData = typeof body.dataBase64 === "string" ? body.dataBase64.trim() : "";
+      const match = rawData.match(
+        /^data:image\/(png|jpeg|jpg|webp|svg\+xml);base64,([A-Za-z0-9+/=]+)$/i
+      );
+      if (!match) {
+        res.status(400).json({
+          error: "Provide a valid base64 PNG, JPG, WebP, or SVG image.",
+        });
+        return;
       }
 
-      const parsed = JSON.parse((response.text || "{}").trim()) as {
-        svgMarkup?: string;
-      };
-      const cleanSvg = sanitizeSvgMarkup(parsed.svgMarkup || "");
-      if (!cleanSvg) {
-        res.status(502).json({
-          error: "Generated illustration did not contain valid SVG markup.",
+      const mimeSub = match[1].toLowerCase();
+      const buf = Buffer.from(match[2], "base64");
+      if (buf.length < 60 || buf.length > 15 * 1024 * 1024) {
+        res.status(400).json({
+          error: "Image size must be between 60 bytes and 15 MB.",
         });
         return;
       }
 
       const safeProj = (body.projectId || "proj").replace(/[^a-zA-Z0-9_-]/g, "");
       const safeScene = (body.sceneId || "scene").replace(/[^a-zA-Z0-9_-]/g, "");
-      const fileName = `${safeProj}_${safeScene}_${Date.now()}.svg`;
-      const imageUrl = saveImageFile(fileName, cleanSvg);
 
-      res.json({ imageUrl });
+      if (mimeSub === "svg+xml") {
+        const cleanSvg = sanitizeSvgMarkup(buf.toString("utf8"));
+        if (!cleanSvg) {
+          res.status(400).json({ error: "Uploaded SVG file is invalid." });
+          return;
+        }
+        const imageUrl = saveImageFile(
+          `${safeProj}_${safeScene}_upload_${Date.now()}.svg`,
+          cleanSvg
+        );
+        res.json({
+          imageUrl,
+          imageMode: "uploaded",
+          imageSourceLabel: "Uploaded Custom SVG",
+        });
+        return;
+      }
+
+      const ext = mimeSub === "jpeg" ? "jpg" : mimeSub;
+      const imageUrl = saveImageFile(
+        `${safeProj}_${safeScene}_upload_${Date.now()}.${ext}`,
+        buf
+      );
+      res.json({
+        imageUrl,
+        imageMode: "uploaded",
+        imageSourceLabel: "Uploaded Custom Image",
+      });
     } catch (err) {
-      const { status, message } = extractApiError(err);
-      res.status(status).json({ error: message });
+      res.status(500).json({
+        error: err instanceof Error ? err.message : "Failed to save uploaded image.",
+      });
     }
   });
 
@@ -801,7 +933,6 @@ SVG Requirements:
         return;
       }
 
-      const ai = getGenAIClient();
       const translationPrompt = `Translate the following educational animation project scenes into fluent, natural ${targetLanguage} suitable for professional video narration and on-screen cards.
 Preserve exact meaning, tone, and formatting intent.
 
@@ -833,17 +964,26 @@ Return a JSON object with a property "translatedScenes" containing an array of o
       };
 
       const callTranslate = (model: string) =>
-        withRetry(() =>
-          ai.models.generateContent({
-            model,
-            contents: translationPrompt,
-            config: {
-              systemInstruction: "You are a professional audiovisual translator and localization expert. Return valid JSON.",
-              responseMimeType: "application/json",
-              responseSchema: translationSchema,
-              ...(model === "gemini-4-hydrogen" ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } } : {}),
-            },
-          })
+        runWithAiPool(
+          (ai) =>
+            ai.models.generateContent({
+              model,
+              contents: translationPrompt,
+              config: {
+                systemInstruction:
+                  "You are a professional audiovisual translator and localization expert. Return valid JSON.",
+                responseMimeType: "application/json",
+                responseSchema: translationSchema,
+                ...(model === "gemini-4-hydrogen"
+                  ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } }
+                  : {}),
+              },
+            }),
+          {
+            agentRole: "translator",
+            taskLabel: `Translate (${scenes.length} scenes) -> ${targetLanguage}`,
+            modelName: model,
+          }
         );
 
       let response;
@@ -861,7 +1001,7 @@ Return a JSON object with a property "translatedScenes" containing an array of o
     }
   });
 
-  // Real Gemini TTS Voiceover Synthesis
+  // Real Gemini Voiceover Agent (TTS)
   app.post("/api/tts/generate", async (req, res) => {
     try {
       const body = (req.body || {}) as {
@@ -880,94 +1020,55 @@ Return a JSON object with a property "translatedScenes" containing an array of o
       }
 
       const text = typeof body.text === "string" ? body.text.trim() : "";
-      const voiceDirection =
-        typeof body.voiceDirection === "string"
-          ? body.voiceDirection.trim()
-          : "";
-      const voiceName =
-        typeof body.voiceName === "string" && ALLOWED_VOICES.has(body.voiceName)
-          ? body.voiceName
-          : "Puck";
-
       if (!text) {
         res.status(400).json({ error: "Narration text cannot be empty." });
         return;
       }
 
-      const ai = getGenAIClient();
-      const part: { text: string; speechMetadata?: { style: string } } = {
+      const voiceName =
+        typeof body.voiceName === "string" && ALLOWED_VOICES.has(body.voiceName)
+          ? body.voiceName
+          : "Puck";
+
+      const result = await runVoiceAgent({
+        projectId: body.projectId || "proj",
+        sceneId: body.sceneId || "clip",
+        model: requestedModel,
         text,
+        voiceDirection: body.voiceDirection,
+        voiceName,
+      });
+
+      res.json(result);
+    } catch (err) {
+      const { status, message, retryAfterSeconds } = extractApiError(err);
+      res.status(status).json({ error: message, retryAfterSeconds });
+    }
+  });
+
+  // General Manager Verification & Auto-Restart Agent
+  app.post("/api/studio/gm-verify-and-repair", async (req, res) => {
+    try {
+      const body = (req.body || {}) as {
+        project?: AuditProjectInput;
+        autoRepair?: boolean;
       };
-      if (voiceDirection) {
-        part.speechMetadata = { style: voiceDirection };
-      }
 
-      const synthesizeWithModel = (modelName: string) =>
-        withRetry(() =>
-          ai.models.generateContent({
-            model: modelName,
-            contents: [{ role: "user", parts: [part] }],
-            config: {
-              responseModalities: ["AUDIO"],
-              speechConfig: {
-                voiceConfig: {
-                  prebuiltVoiceConfig: { voiceName },
-                },
-              },
-            },
-          })
-        );
-
-      let activeModel = requestedModel;
-      let response;
-      try {
-        response = await synthesizeWithModel(requestedModel);
-      } catch (primaryErr) {
-        const primaryInfo = extractApiError(primaryErr);
-        if (
-          primaryInfo.status === 429 &&
-          requestedModel === "gemini-3.8-flash-tts"
-        ) {
-          activeModel = "gemini-3.8-flash-lite-tts";
-          response = await synthesizeWithModel(activeModel);
-        } else {
-          throw primaryErr;
-        }
-      }
-
-      const base64Data =
-        response.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data;
-
-      if (!base64Data) {
-        res.status(502).json({
-          error: "No audio data was returned by Gemini TTS.",
+      if (!body.project || !body.project.id || !Array.isArray(body.project.scenes)) {
+        res.status(400).json({
+          error: "Valid project object with id and scenes array is required.",
         });
         return;
       }
 
-      const rawBuffer = Buffer.from(base64Data, "base64");
-      const { wavBuffer, sampleRate, durationSeconds } =
-        ensureWavBuffer(rawBuffer);
-      const speechEnvelope = computeWavEnvelope(wavBuffer, 20);
-
-      const safeProj = (body.projectId || "proj").replace(/[^a-zA-Z0-9_-]/g, "");
-      const safeScene = (body.sceneId || "clip").replace(/[^a-zA-Z0-9_-]/g, "");
-      const fileName = `${safeProj}_${safeScene}_${Date.now()}.wav`;
-      const audioUrl = saveAudioFile(fileName, wavBuffer);
-
-      res.json({
-        audioUrl,
-        audioBase64: wavBuffer.toString("base64"),
-        mimeType: "audio/wav",
-        sampleRate,
-        durationSeconds,
-        byteLength: wavBuffer.length,
-        speechEnvelope,
-        modelUsed: activeModel,
-      });
+      const result = await runGeneralManagerVerifyAndRepair(
+        body.project,
+        body.autoRepair !== false
+      );
+      res.json(result);
     } catch (err) {
-      const { status, message, retryAfterSeconds } = extractApiError(err);
-      res.status(status).json({ error: message, retryAfterSeconds });
+      const { status, message } = extractApiError(err);
+      res.status(status).json({ error: message });
     }
   });
 
@@ -1228,6 +1329,7 @@ Return a JSON object with a property "translatedScenes" containing an array of o
   const port = Number(process.env.PORT) || 3000;
   app.listen(port, "0.0.0.0", () => {
     console.log(`Stickman AI Studio listening on http://0.0.0.0:${port}`);
+    startShortsDailyScheduler();
   });
 }
 
