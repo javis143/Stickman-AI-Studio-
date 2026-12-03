@@ -12,6 +12,7 @@ import {
   clearAgentQueueHistory,
   extractApiError,
   getAgentMonitorSnapshot,
+  refreshAgentPoolKeys,
   resetAgentPoolCooldowns,
   rotateAgentPoolSlot,
   runGeneralManagerVerifyAndRepair,
@@ -95,6 +96,21 @@ async function createApp() {
     const safeFilename =
       reqFilename.replace(/[^a-zA-Z0-9._-]/g, "-") || fallbackName;
 
+    const ext = path.extname(resolvedFile).toLowerCase();
+    const mimeMap: Record<string, string> = {
+      ".mp4": "video/mp4",
+      ".wav": "audio/wav",
+      ".png": "image/png",
+      ".jpg": "image/jpeg",
+      ".jpeg": "image/jpeg",
+      ".webp": "image/webp",
+      ".svg": "image/svg+xml",
+      ".zip": "application/zip",
+    };
+    if (mimeMap[ext]) {
+      res.setHeader("Content-Type", mimeMap[ext]);
+    }
+    res.setHeader("X-Content-Type-Options", "nosniff");
     res.setHeader("Cache-Control", "no-store");
     res.download(resolvedFile, safeFilename);
   });
@@ -222,6 +238,18 @@ async function createApp() {
       res.status(500).json({
         error:
           err instanceof Error ? err.message : "Failed to clear queue history.",
+      });
+    }
+  });
+
+  app.post("/api/agents/pool/refresh-keys", (_req, res) => {
+    try {
+      const snapshot = refreshAgentPoolKeys();
+      res.json({ ok: true, snapshot });
+    } catch (err) {
+      res.status(500).json({
+        error:
+          err instanceof Error ? err.message : "Failed to refresh API keys.",
       });
     }
   });

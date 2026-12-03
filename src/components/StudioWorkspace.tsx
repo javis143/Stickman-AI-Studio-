@@ -70,7 +70,6 @@ import {
 } from "../utils/captions";
 import {
   downloadVideoOrAsset,
-  getDownloadUrl,
   toSafeFilename,
 } from "../utils/download";
 import {
@@ -1354,17 +1353,19 @@ export function StudioWorkspace({
           </button>
 
           {project.lastRender?.mp4Url && !isRendering ? (
-            <a
-              href={getDownloadUrl(
-                project.lastRender.mp4Url,
-                toSafeFilename(project.name, "mp4")
-              )}
-              download={toSafeFilename(project.name, "mp4")}
+            <button
+              type="button"
+              onClick={() =>
+                downloadVideoOrAsset(
+                  project.lastRender!.mp4Url,
+                  toSafeFilename(project.name, "mp4")
+                ).catch(() => {})
+              }
               className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 rounded-lg transition-colors cursor-pointer whitespace-nowrap"
             >
               <Download className="w-3.5 h-3.5" aria-hidden="true" />
               <span>Download MP4</span>
-            </a>
+            </button>
           ) : (
             <button
               type="button"
@@ -2700,12 +2701,14 @@ export function StudioWorkspace({
                     />
 
                     <div className="flex flex-wrap gap-2">
-                      <a
-                        href={getDownloadUrl(
-                          project.lastRender.mp4Url,
-                          toSafeFilename(project.name, "mp4")
-                        )}
-                        download={toSafeFilename(project.name, "mp4")}
+                      <button
+                        type="button"
+                        onClick={() =>
+                          downloadVideoOrAsset(
+                            project.lastRender!.mp4Url,
+                            toSafeFilename(project.name, "mp4")
+                          ).catch(() => {})
+                        }
                         className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 rounded-lg cursor-pointer"
                       >
                         <Download className="w-3.5 h-3.5" aria-hidden="true" />
@@ -2717,7 +2720,7 @@ export function StudioWorkspace({
                           ).toFixed(1)}{" "}
                           MB)
                         </span>
-                      </a>
+                      </button>
                       {project.lastRender.thumbnailUrl && (
                         <button
                           type="button"

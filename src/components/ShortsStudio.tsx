@@ -3,6 +3,7 @@ import {
   CalendarClock,
   ChevronRight,
   Download,
+  Eye,
   Pause,
   Play,
   RefreshCw,
@@ -19,6 +20,7 @@ import type {
 } from "../types/studio";
 import { downloadVideoOrAsset } from "../utils/download";
 import { ShortsDetailPanel, formatBytes } from "./ShortsDetailPanel";
+import { ShortsPreviewModal } from "./ShortsPreviewModal";
 import {
   ConfirmDialog,
   EmptyState,
@@ -101,6 +103,9 @@ export function ShortsStudio() {
   const [selectedVideoNum, setSelectedVideoNum] = useState<number>(1);
   const [mobileDetailOpen, setMobileDetailOpen] = useState(false);
   const [schedulePanelOpen, setSchedulePanelOpen] = useState(false);
+  const [previewModalOpen, setPreviewModalOpen] = useState(false);
+  const [previewModalOnlyRendered, setPreviewModalOnlyRendered] =
+    useState(false);
 
   const [downloadingKey, setDownloadingKey] = useState<string | null>(null);
   const [timezoneDraft, setTimezoneDraft] = useState("Africa/Douala");
@@ -257,7 +262,7 @@ export function ShortsStudio() {
     try {
       await downloadVideoOrAsset(job.mp4Url, job.outputFilename);
       setNotice(
-        `Browser download completed for ${job.outputFilename}. Check your Android Downloads folder.`
+        `Downloaded ${job.outputFilename} alone (single MP4 video file, no ZIP). Check your Downloads folder.`
       );
     } catch (err) {
       setError(
@@ -422,6 +427,12 @@ export function ShortsStudio() {
     }
   };
 
+  const openTheaterModal = (videoNumber: number, onlyRendered = false) => {
+    setSelectedVideoNum(videoNumber);
+    setPreviewModalOnlyRendered(onlyRendered);
+    setPreviewModalOpen(true);
+  };
+
   return (
     <div className="space-y-5 sm:space-y-6">
       {/* Main Studio Header + 60-Video Progress Bar + Single Dominant Action */}
@@ -537,15 +548,44 @@ export function ShortsStudio() {
               </StudioButton>
             )}
 
+            {selectedJob?.mp4Url && (
+              <StudioButton
+                variant="accent"
+                size="md"
+                loading={downloadingKey === selectedJob.outputFilename}
+                icon={<Download className="w-4 h-4" aria-hidden="true" />}
+                onClick={() => handleDownloadMp4(selectedJob)}
+                title="Download this single MP4 file alone"
+              >
+                Download #{String(selectedJob.videoNumber).padStart(2, "0")} (MP4 Alone)
+              </StudioButton>
+            )}
+
             <StudioButton
               variant="secondary"
+              size="md"
+              icon={<Eye className="w-4 h-4" aria-hidden="true" />}
+              onClick={() => {
+                const firstRendered = data.jobs.find((j) => Boolean(j.mp4Url));
+                openTheaterModal(
+                  firstRendered ? firstRendered.videoNumber : selectedVideoNum,
+                  Boolean(firstRendered)
+                );
+              }}
+            >
+              Preview Videos
+            </StudioButton>
+
+            <StudioButton
+              variant="ghost"
               size="md"
               disabled={stats.readyCount === 0}
               loading={downloadingKey === "zip_bundle"}
               icon={<Archive className="w-4 h-4" aria-hidden="true" />}
               onClick={handleDownloadZip}
+              title="Download all completed videos bundled in a single ZIP archive"
             >
-              Download All ({stats.readyCount})
+              All in ZIP ({stats.readyCount})
             </StudioButton>
 
             <StudioButton
@@ -786,14 +826,33 @@ export function ShortsStudio() {
                 className="border border-[#e3e4df] rounded-xl p-4 space-y-3 bg-[#fafaf8]"
               >
                 <div className="flex items-start justify-between gap-3">
-                  <div className="min-w-0">
-                    <div className="text-xs text-[#6e737d] font-mono tabular-nums">
-                      Video #{String(job.videoNumber).padStart(2, "0")} · Slot{" "}
-                      {job.slotOfDay} ({slotTime})
+                  <div className="flex items-start gap-3 min-w-0">
+                    {job.thumbnailUrl && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          openTheaterModal(job.videoNumber, Boolean(job.mp4Url))
+                        }
+                        aria-label={`Preview Video #${String(job.videoNumber).padStart(2, "0")}`}
+                        className="w-10 aspect-[9/16] rounded-md border border-[#e3e4df] bg-[#faf8f2] overflow-hidden shrink-0 cursor-pointer hover:border-[#15803d] transition-colors"
+                      >
+                        <img
+                          src={job.thumbnailUrl}
+                          alt={`Video ${job.videoNumber} thumbnail`}
+                          referrerPolicy="no-referrer"
+                          className="w-full h-full object-cover"
+                        />
+                      </button>
+                    )}
+                    <div className="min-w-0">
+                      <div className="text-xs text-[#6e737d] font-mono tabular-nums">
+                        Video #{String(job.videoNumber).padStart(2, "0")} · Slot{" "}
+                        {job.slotOfDay} ({slotTime})
+                      </div>
+                      <h3 className="mt-1 text-base font-display font-semibold text-[#121316] leading-snug">
+                        {job.topic}
+                      </h3>
                     </div>
-                    <h3 className="mt-1 text-base font-display font-semibold text-[#121316] leading-snug">
-                      {job.topic}
-                    </h3>
                   </div>
                   <ShortsStatusIndicator
                     status={job.status}
@@ -855,7 +914,7 @@ export function ShortsStudio() {
                       icon={<Download className="w-3.5 h-3.5" aria-hidden="true" />}
                       onClick={() => handleDownloadMp4(job)}
                     >
-                      Download MP4
+                      Download MP4 Alone
                     </StudioButton>
                   )}
 
@@ -879,6 +938,15 @@ export function ShortsStudio() {
                       : job.mp4Url
                       ? "Regenerate"
                       : "Generate Now"}
+                  </StudioButton>
+
+                  <StudioButton
+                    variant="secondary"
+                    size="sm"
+                    icon={<Eye className="w-3.5 h-3.5" aria-hidden="true" />}
+                    onClick={() => openTheaterModal(job.videoNumber, false)}
+                  >
+                    Preview
                   </StudioButton>
 
                   <StudioButton
@@ -1045,13 +1113,24 @@ export function ShortsStudio() {
                             onClick={(e) => e.stopPropagation()}
                           >
                             <div className="inline-flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  openTheaterModal(job.videoNumber, false)
+                                }
+                                aria-label={`Preview Video #${String(job.videoNumber).padStart(2, "0")}`}
+                                title={`Preview Video #${String(job.videoNumber).padStart(2, "0")}`}
+                                className="min-h-[32px] min-w-[32px] inline-flex items-center justify-center px-2 py-1 text-[#121316] bg-white hover:bg-[#f1f2ef] border border-[#e3e4df] rounded-md cursor-pointer"
+                              >
+                                <Eye className="w-3.5 h-3.5" aria-hidden="true" />
+                              </button>
                               {job.mp4Url && (
                                 <button
                                   type="button"
                                   disabled={downloadingKey === job.outputFilename}
                                   onClick={() => handleDownloadMp4(job)}
-                                  aria-label={`Download ${job.outputFilename}`}
-                                  title={`Download ${job.outputFilename}`}
+                                  aria-label={`Download ${job.outputFilename} alone`}
+                                  title={`Download ${job.outputFilename} alone (single MP4 file)`}
                                   className="min-h-[32px] min-w-[32px] inline-flex items-center justify-center px-2 py-1 text-white bg-[#15803d] hover:bg-[#166534] rounded-md cursor-pointer"
                                 >
                                   <Download className="w-3.5 h-3.5" aria-hidden="true" />
@@ -1136,6 +1215,16 @@ export function ShortsStudio() {
                           className="flex items-center gap-1.5 shrink-0"
                           onClick={(e) => e.stopPropagation()}
                         >
+                          <StudioButton
+                            variant="secondary"
+                            size="sm"
+                            icon={<Eye className="w-3.5 h-3.5" aria-hidden="true" />}
+                            onClick={() =>
+                              openTheaterModal(job.videoNumber, false)
+                            }
+                          >
+                            Preview
+                          </StudioButton>
                           {job.mp4Url && (
                             <StudioButton
                               variant="accent"
@@ -1146,7 +1235,7 @@ export function ShortsStudio() {
                               }
                               onClick={() => handleDownloadMp4(job)}
                             >
-                              MP4
+                              MP4 Alone
                             </StudioButton>
                           )}
                           <StudioButton
@@ -1184,6 +1273,7 @@ export function ShortsStudio() {
               onRequestGenerate={handleRequestGenerate}
               onApprove={handleApproveVideo}
               onDownloadMp4={handleDownloadMp4}
+              onOpenTheater={openTheaterModal}
             />
           )}
         </aside>
@@ -1214,11 +1304,41 @@ export function ShortsStudio() {
               onRequestGenerate={handleRequestGenerate}
               onApprove={handleApproveVideo}
               onDownloadMp4={handleDownloadMp4}
+              onOpenTheater={openTheaterModal}
               onCloseMobile={() => setMobileDetailOpen(false)}
             />
           </div>
         </div>
       )}
+
+      {/* Full-Screen 9:16 Video Preview Theater */}
+      <ShortsPreviewModal
+        open={previewModalOpen}
+        jobs={data.jobs}
+        currentVideoNumber={selectedVideoNum}
+        onlyRendered={previewModalOnlyRendered}
+        schedule={data.schedule}
+        activeJobNumber={data.activeJobNumber}
+        mutating={mutating}
+        downloadingKey={downloadingKey}
+        onSelectVideo={(num) => setSelectedVideoNum(num)}
+        onToggleOnlyRendered={(next) => {
+          setPreviewModalOnlyRendered(next);
+          if (next) {
+            const firstRendered = data.jobs.find((j) => Boolean(j.mp4Url));
+            if (
+              firstRendered &&
+              !data.jobs.find((j) => j.videoNumber === selectedVideoNum)?.mp4Url
+            ) {
+              setSelectedVideoNum(firstRendered.videoNumber);
+            }
+          }
+        }}
+        onRequestGenerate={handleRequestGenerate}
+        onApprove={handleApproveVideo}
+        onDownloadMp4={handleDownloadMp4}
+        onClose={() => setPreviewModalOpen(false)}
+      />
 
       {/* Confirmation Dialogs for Destructive / Overwrite Actions */}
       <ConfirmDialog

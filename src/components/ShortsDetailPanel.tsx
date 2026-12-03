@@ -2,6 +2,7 @@ import {
   AlertTriangle,
   CheckCircle2,
   Download,
+  Eye,
   FileText,
   Film,
   Play,
@@ -12,15 +13,15 @@ import {
 } from "lucide-react";
 import { useState } from "react";
 import type { ShortsScheduleConfig, ShortsVideoJob } from "../types/studio";
-import { getDownloadUrl } from "../utils/download";
+import { ShortsPreviewPlayer } from "./ShortsPreviewPlayer";
 import {
-  EmptyState,
   ShortsStatusIndicator,
   StudioButton,
   WorkflowStepper,
 } from "./ui/StudioPrimitives";
+import { ShortsSocialMetadataCard } from "./ShortsSocialMetadataCard";
 
-type DetailTab = "scenes" | "qa" | "specs";
+type DetailTab = "metadata" | "scenes" | "qa" | "specs";
 
 interface ShortsDetailPanelProps {
   job: ShortsVideoJob;
@@ -31,6 +32,7 @@ interface ShortsDetailPanelProps {
   onRequestGenerate: (job: ShortsVideoJob) => void;
   onApprove: (videoNumber: number, enableSchedule: boolean) => void;
   onDownloadMp4: (job: ShortsVideoJob) => void;
+  onOpenTheater?: (videoNumber: number, onlyRendered?: boolean) => void;
   onCloseMobile?: () => void;
 }
 
@@ -49,9 +51,10 @@ export function ShortsDetailPanel({
   onRequestGenerate,
   onApprove,
   onDownloadMp4,
+  onOpenTheater,
   onCloseMobile,
 }: ShortsDetailPanelProps) {
-  const [detailTab, setDetailTab] = useState<DetailTab>("scenes");
+  const [detailTab, setDetailTab] = useState<DetailTab>("metadata");
   const isActiveNow = activeJobNumber === job.videoNumber;
   const isBusy = activeJobNumber !== null;
   const slotTime = job.slotOfDay === 1 ? schedule.slot1Time : schedule.slot2Time;
@@ -127,154 +130,189 @@ export function ShortsDetailPanel({
           </div>
         )}
 
-        {/* Video Preview + Immediate Download Block */}
-        {job.mp4Url ? (
-          <div className="space-y-3">
-            <div className="bg-[#f1f2ef] border border-[#e3e4df] rounded-xl p-3 flex justify-center">
-              <div className="w-full max-w-[240px] sm:max-w-[260px] rounded-lg overflow-hidden bg-black border border-[#cdd0c8]">
-                <video
-                  key={job.mp4Url + job.updatedAt}
-                  src={job.mp4Url}
-                  poster={job.thumbnailUrl || undefined}
-                  controls
-                  playsInline
-                  preload="metadata"
-                  className="w-full aspect-[9/16] block"
-                />
-              </div>
-            </div>
+        {/* Unified 9:16 Video Preview (MP4 when rendered, Live Canvas Storyboard before render) */}
+        <div className="space-y-3">
+          <ShortsPreviewPlayer
+            job={job}
+            maxWidthClass="max-w-[240px] sm:max-w-[260px]"
+            onExpandPreview={
+              onOpenTheater
+                ? () => onOpenTheater(job.videoNumber, Boolean(job.mp4Url))
+                : undefined
+            }
+          />
 
-            {/* Compact Spec Strip */}
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-px bg-[#e3e4df] border border-[#e3e4df] rounded-lg overflow-hidden text-xs font-mono tabular-nums">
-              <div className="bg-white px-2.5 py-2">
-                <div className="text-[11px] font-sans text-[#6e737d]">Resolution</div>
-                <div className="font-semibold text-[#121316]">
-                  {job.width || 1080}×{job.height || 1920}
+          {job.mp4Url ? (
+            <>
+              {/* Compact Spec Strip */}
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-px bg-[#e3e4df] border border-[#e3e4df] rounded-lg overflow-hidden text-xs font-mono tabular-nums">
+                <div className="bg-white px-2.5 py-2">
+                  <div className="text-[11px] font-sans text-[#6e737d]">Resolution</div>
+                  <div className="font-semibold text-[#121316]">
+                    {job.width || 1080}×{job.height || 1920}
+                  </div>
+                </div>
+                <div className="bg-white px-2.5 py-2">
+                  <div className="text-[11px] font-sans text-[#6e737d]">Duration</div>
+                  <div className="font-semibold text-[#121316]">
+                    {job.durationSec ? `${job.durationSec.toFixed(1)}s` : "—"}
+                  </div>
+                </div>
+                <div className="bg-white px-2.5 py-2">
+                  <div className="text-[11px] font-sans text-[#6e737d]">Codecs</div>
+                  <div className="font-semibold text-[#121316]">
+                    {job.videoCodec?.toUpperCase() || "H264"}/
+                    {job.audioCodec?.toUpperCase() || "AAC"}
+                  </div>
+                </div>
+                <div className="bg-white px-2.5 py-2">
+                  <div className="text-[11px] font-sans text-[#6e737d]">File Size</div>
+                  <div className="font-semibold text-[#121316]">
+                    {formatBytes(job.fileSizeBytes)}
+                  </div>
                 </div>
               </div>
-              <div className="bg-white px-2.5 py-2">
-                <div className="text-[11px] font-sans text-[#6e737d]">Duration</div>
-                <div className="font-semibold text-[#121316]">
-                  {job.durationSec ? `${job.durationSec.toFixed(1)}s` : "—"}
-                </div>
-              </div>
-              <div className="bg-white px-2.5 py-2">
-                <div className="text-[11px] font-sans text-[#6e737d]">Codecs</div>
-                <div className="font-semibold text-[#121316]">
-                  {job.videoCodec?.toUpperCase() || "H264"}/{job.audioCodec?.toUpperCase() || "AAC"}
-                </div>
-              </div>
-              <div className="bg-white px-2.5 py-2">
-                <div className="text-[11px] font-sans text-[#6e737d]">File Size</div>
-                <div className="font-semibold text-[#121316]">
-                  {formatBytes(job.fileSizeBytes)}
-                </div>
-              </div>
-            </div>
 
-            {/* Primary Download & Approval Controls Adjacent to Video */}
-            <div className="space-y-2">
-              <div className="flex flex-col sm:flex-row gap-2">
+              {/* Primary Download & Approval Controls Adjacent to Video */}
+              <div className="space-y-2">
+                <div className="flex flex-col sm:flex-row gap-2">
+                  <StudioButton
+                    variant="accent"
+                    size="lg"
+                    className="flex-1"
+                    loading={downloadingKey === job.outputFilename}
+                    icon={<Download className="w-4 h-4" aria-hidden="true" />}
+                    onClick={() => onDownloadMp4(job)}
+                  >
+                    Download MP4 Video Alone
+                  </StudioButton>
+
+                  {job.status === "ready_to_download" && (
+                    <StudioButton
+                      variant="secondary"
+                      size="lg"
+                      disabled={mutating}
+                      icon={
+                        <ShieldCheck
+                          className="w-4 h-4 text-[#15803d]"
+                          aria-hidden="true"
+                        />
+                      }
+                      onClick={() =>
+                        onApprove(
+                          job.videoNumber,
+                          job.videoNumber === 1 && !schedule.prototypeApproved
+                        )
+                      }
+                    >
+                      {job.videoNumber === 1 && !schedule.prototypeApproved
+                        ? "Approve & Start Schedule"
+                        : "Approve"}
+                    </StudioButton>
+                  )}
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#6e737d] pt-0.5">
+                  <div className="flex items-center gap-2 truncate">
+                    <span className="font-mono text-[#121316] font-semibold truncate">
+                      {job.outputFilename}
+                    </span>
+                    <span aria-hidden="true">·</span>
+                    <button
+                      type="button"
+                      disabled={downloadingKey === job.outputFilename}
+                      onClick={() => onDownloadMp4(job)}
+                      className="font-medium text-[#15803d] hover:underline cursor-pointer bg-transparent border-0 p-0"
+                    >
+                      Save .mp4 file
+                    </button>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={mutating || isBusy}
+                    onClick={() => onRequestGenerate(job)}
+                    className="font-semibold text-[#4a4e57] hover:text-[#121316] disabled:text-[#9ca0a8] cursor-pointer"
+                  >
+                    {isActiveNow ? "Rendering..." : "Regenerate video"}
+                  </button>
+                </div>
+                <p className="text-[11px] text-[#6e737d] leading-relaxed">
+                  Direct single video download: saves <strong>{job.outputFilename}</strong> alone directly into your phone&apos;s Downloads folder. No ZIP archive.
+                </p>
+              </div>
+            </>
+          ) : (
+            <div className="border border-[#e3e4df] rounded-xl p-3.5 bg-[#fafaf8] space-y-2.5">
+              <p className="text-xs text-[#4a4e57] leading-relaxed">
+                {job.description}
+              </p>
+              <div className="flex flex-wrap items-center gap-2">
                 <StudioButton
-                  variant="accent"
-                  size="lg"
+                  variant="primary"
+                  size="md"
                   className="flex-1"
-                  loading={downloadingKey === job.outputFilename}
-                  icon={<Download className="w-4 h-4" aria-hidden="true" />}
-                  onClick={() => onDownloadMp4(job)}
+                  disabled={mutating || isBusy}
+                  loading={isActiveNow}
+                  icon={
+                    job.status === "failed" ? (
+                      <RotateCcw className="w-4 h-4" aria-hidden="true" />
+                    ) : (
+                      <Play className="w-4 h-4" aria-hidden="true" />
+                    )
+                  }
+                  onClick={() => onRequestGenerate(job)}
                 >
-                  Download MP4 ({formatBytes(job.fileSizeBytes)})
+                  {isActiveNow
+                    ? "Producing 9:16 MP4..."
+                    : job.status === "failed"
+                    ? `Retry Video #${String(job.videoNumber).padStart(2, "0")}`
+                    : `Generate Video #${String(job.videoNumber).padStart(2, "0")} MP4`}
                 </StudioButton>
 
-                {job.status === "ready_to_download" && (
+                {onOpenTheater && (
                   <StudioButton
                     variant="secondary"
-                    size="lg"
-                    disabled={mutating}
-                    icon={
-                      <ShieldCheck
-                        className="w-4 h-4 text-[#15803d]"
-                        aria-hidden="true"
-                      />
-                    }
-                    onClick={() =>
-                      onApprove(
-                        job.videoNumber,
-                        job.videoNumber === 1 && !schedule.prototypeApproved
-                      )
-                    }
+                    size="md"
+                    icon={<Eye className="w-4 h-4" aria-hidden="true" />}
+                    onClick={() => onOpenTheater(job.videoNumber, false)}
                   >
-                    {job.videoNumber === 1 && !schedule.prototypeApproved
-                      ? "Approve & Start Schedule"
-                      : "Approve"}
+                    Theater View
                   </StudioButton>
                 )}
               </div>
-
-              <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#6e737d] pt-0.5">
-                <a
-                  href={getDownloadUrl(job.mp4Url, job.outputFilename)}
-                  download={job.outputFilename}
-                  className="font-mono text-[#15803d] hover:underline truncate max-w-full"
-                >
-                  {job.outputFilename}
-                </a>
-                <button
-                  type="button"
-                  disabled={mutating || isBusy}
-                  onClick={() => onRequestGenerate(job)}
-                  className="font-semibold text-[#4a4e57] hover:text-[#121316] disabled:text-[#9ca0a8] cursor-pointer"
-                >
-                  {isActiveNow ? "Rendering..." : "Regenerate video"}
-                </button>
-              </div>
-              <p className="text-[11px] text-[#6e737d] leading-relaxed">
-                Android browser download: video is saved privately on the studio server until you tap Download MP4. Check your Downloads folder once browser transfer completes.
+              <p className="text-[11px] text-[#6e737d]">
+                Generate the final 1080×1920 MP4 to synthesize voiceover narration, run the 10-point quality audit, and unlock downloading.
               </p>
             </div>
-          </div>
-        ) : (
-          <EmptyState
-            title={`Video #${String(job.videoNumber).padStart(2, "0")} has not been rendered yet`}
-            description={job.description}
-            action={
-              <StudioButton
-                variant="primary"
-                size="md"
-                disabled={mutating || isBusy}
-                loading={isActiveNow}
-                icon={
-                  job.status === "failed" ? (
-                    <RotateCcw className="w-4 h-4" aria-hidden="true" />
-                  ) : (
-                    <Play className="w-4 h-4" aria-hidden="true" />
-                  )
-                }
-                onClick={() => onRequestGenerate(job)}
-              >
-                {isActiveNow
-                  ? "Producing 9:16 Video..."
-                  : job.status === "failed"
-                  ? `Retry Video #${String(job.videoNumber).padStart(2, "0")}`
-                  : `Generate Video #${String(job.videoNumber).padStart(2, "0")} Now`}
-              </StudioButton>
-            }
-          />
-        )}
+          )}
+        </div>
 
         {/* Segmented Sub-Inspector Tabs */}
         <div className="space-y-3 pt-1">
           <div
             role="tablist"
             aria-label="Video inspection sections"
-            className="grid grid-cols-3 gap-1 p-1 bg-[#f1f2ef] rounded-lg"
+            className="grid grid-cols-4 gap-1 p-1 bg-[#f1f2ef] rounded-lg"
           >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={detailTab === "metadata"}
+              onClick={() => setDetailTab("metadata")}
+              className={`min-h-[36px] px-2 py-1 text-xs font-semibold rounded-md transition-colors whitespace-nowrap cursor-pointer ${
+                detailTab === "metadata"
+                  ? "bg-white text-[#121316] shadow-xs"
+                  : "text-[#6e737d] hover:text-[#121316]"
+              }`}
+            >
+              Publishing Copy
+            </button>
             <button
               type="button"
               role="tab"
               aria-selected={detailTab === "scenes"}
               onClick={() => setDetailTab("scenes")}
-              className={`min-h-[36px] px-2.5 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap cursor-pointer ${
+              className={`min-h-[36px] px-2 py-1 text-xs font-semibold rounded-md transition-colors whitespace-nowrap cursor-pointer ${
                 detailTab === "scenes"
                   ? "bg-white text-[#121316] shadow-xs"
                   : "text-[#6e737d] hover:text-[#121316]"
@@ -287,7 +325,7 @@ export function ShortsDetailPanel({
               role="tab"
               aria-selected={detailTab === "qa"}
               onClick={() => setDetailTab("qa")}
-              className={`min-h-[36px] px-2.5 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap cursor-pointer ${
+              className={`min-h-[36px] px-2 py-1 text-xs font-semibold rounded-md transition-colors whitespace-nowrap cursor-pointer ${
                 detailTab === "qa"
                   ? "bg-white text-[#121316] shadow-xs"
                   : "text-[#6e737d] hover:text-[#121316]"
@@ -300,7 +338,7 @@ export function ShortsDetailPanel({
               role="tab"
               aria-selected={detailTab === "specs"}
               onClick={() => setDetailTab("specs")}
-              className={`min-h-[36px] px-2.5 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap cursor-pointer ${
+              className={`min-h-[36px] px-2 py-1 text-xs font-semibold rounded-md transition-colors whitespace-nowrap cursor-pointer ${
                 detailTab === "specs"
                   ? "bg-white text-[#121316] shadow-xs"
                   : "text-[#6e737d] hover:text-[#121316]"
@@ -309,6 +347,14 @@ export function ShortsDetailPanel({
               Details
             </button>
           </div>
+
+          {detailTab === "metadata" && (
+            <ShortsSocialMetadataCard
+              job={job}
+              onDownloadMp4={onDownloadMp4}
+              downloadingKey={downloadingKey}
+            />
+          )}
 
           {detailTab === "scenes" && (
             <div className="border border-[#e3e4df] rounded-lg divide-y divide-[#e3e4df] bg-white">

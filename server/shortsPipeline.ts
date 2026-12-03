@@ -360,6 +360,9 @@ STRICT REQUIREMENTS:
         .filter(Boolean)
         .join(" ");
 
+      // Gentle breather so rapid storyboard-to-voice transition stays well within API rate limits
+      await new Promise((r) => setTimeout(r, 1200));
+
       const fullVoiceRes = await runVoiceAgent({
         projectId: `short_${videoNumber}`,
         sceneId: "full_narration",

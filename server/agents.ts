@@ -268,6 +268,31 @@ class AgentPoolManager {
       failoverEvents: this.failoverEvents,
     };
     this.discoverSlotsFromEnv(currentSnapshot);
+    this.resetCooldowns(undefined, false);
+  }
+
+  private lastEnvFingerprint = "";
+
+  private computeEnvFingerprint(): string {
+    const parts: string[] = [];
+    for (const [k, v] of Object.entries(process.env)) {
+      if (
+        /^(GEMINI|GOOGLE)?_?API_?KEYS?(_\d+)?$/i.test(k) &&
+        typeof v === "string"
+      ) {
+        parts.push(`${k}=${v.length}:${v.slice(0, 4)}:${v.slice(-4)}`);
+      }
+    }
+    return parts.sort().join(";");
+  }
+
+  public checkAndReloadIfEnvChanged(): boolean {
+    const current = this.computeEnvFingerprint();
+    if (current !== this.lastEnvFingerprint) {
+      this.refreshKeys();
+      return true;
+    }
+    return false;
   }
 
   private discoverSlotsFromEnv(saved: PersistedTelemetry): void {
@@ -275,26 +300,50 @@ class AgentPoolManager {
     const seenKeys = new Set<string>();
 
     const addCandidate = (envName: string, raw?: string) => {
-      const trimmed = (raw || "").trim();
-      if (!trimmed || trimmed === "MY_GEMINI_API_KEY" || seenKeys.has(trimmed)) {
-        return;
+      if (!raw) return;
+      const pieces = raw
+        .split(/[\r\n,;]+/)
+        .map((p) => p.trim().replace(/^["']+|["']+$/g, "").trim())
+        .filter(Boolean);
+      let subIdx = 1;
+      for (const trimmed of pieces) {
+        if (
+          !trimmed ||
+          trimmed === "MY_GEMINI_API_KEY" ||
+          seenKeys.has(trimmed)
+        ) {
+          continue;
+        }
+        seenKeys.add(trimmed);
+        discovered.push({
+          envName: pieces.length > 1 ? `${envName}[${subIdx}]` : envName,
+          key: trimmed,
+        });
+        subIdx++;
       }
-      seenKeys.add(trimmed);
-      discovered.push({ envName, key: trimmed });
     };
 
     addCandidate("GEMINI_API_KEY", process.env.GEMINI_API_KEY);
-    for (let i = 2; i <= 10; i++) {
+    addCandidate("GEMINI_API_KEYS", process.env.GEMINI_API_KEYS);
+    addCandidate("GOOGLE_API_KEY", process.env.GOOGLE_API_KEY);
+    addCandidate("API_KEY", process.env.API_KEY);
+
+    for (let i = 1; i <= 30; i++) {
       addCandidate(`GEMINI_API_KEY_${i}`, process.env[`GEMINI_API_KEY_${i}`]);
+      addCandidate(`GOOGLE_API_KEY_${i}`, process.env[`GOOGLE_API_KEY_${i}`]);
+      addCandidate(`API_KEY_${i}`, process.env[`API_KEY_${i}`]);
     }
-    const extra = process.env.GEMINI_API_KEYS;
-    if (extra) {
-      let poolIdx = 1;
-      for (const k of extra.split(",")) {
-        addCandidate(`GEMINI_API_KEYS[${poolIdx}]`, k);
-        poolIdx++;
+
+    for (const [k, v] of Object.entries(process.env)) {
+      if (
+        /^(GEMINI|GOOGLE)?_?API_?KEYS?(_\d+)?$/i.test(k) &&
+        typeof v === "string"
+      ) {
+        addCandidate(k, v);
       }
     }
+
+    this.lastEnvFingerprint = this.computeEnvFingerprint();
 
     this.slots = discovered.map((item, idx) => {
       const slotId = `slot_${idx + 1}`;
@@ -310,7 +359,7 @@ class AgentPoolManager {
         key: item.key,
         maskedKey: maskKeyTail(item.key),
         creditsUsed: Number(prev?.creditsUsed || 0),
-        creditBudget: Math.max(100, Number(prev?.creditBudget || 1500)),
+        creditBudget: Math.max(100, Number(prev?.creditBudget || 2500)),
         tokensUsed: Number(prev?.tokensUsed || 0),
         requestsServed: Number(prev?.requestsServed || 0),
         quotaHits: Number(prev?.quotaHits || 0),
@@ -490,12 +539,8 @@ class AgentPoolManager {
       }
     }
 
-    // Round-robin fallback even if cooling down
-    this.activeSlotIndex = (this.activeSlotIndex + 1) % this.slots.length;
-    const nextSlot = this.slots[this.activeSlotIndex];
-    this.recordFailoverEvent(agentRole, fromSlot.label, nextSlot.label, reason);
-    this.persist();
-    return { rotated: true, fromLabel: fromSlot.label, toSlot: nextSlot };
+    // No healthy fallback slot is currently available
+    return { rotated: false };
   }
 
   public markSlotCooldown(
@@ -711,6 +756,7 @@ class AgentPoolManager {
 
   public getMonitorSnapshot() {
     this.ensureInit();
+    this.checkAndReloadIfEnvChanged();
     if (this.slots.length === 0) {
       this.refreshKeys();
     }
@@ -828,6 +874,11 @@ export function clearAgentQueueHistory() {
   return apiKeyPool.getMonitorSnapshot();
 }
 
+export function refreshAgentPoolKeys() {
+  apiKeyPool.refreshKeys();
+  return apiKeyPool.getMonitorSnapshot();
+}
+
 export async function runWithAiPool<T>(
   fn: (ai: GoogleGenAI) => Promise<T>,
   optionsOrMaxAttempts: number | AiPoolCallOptions = 3,
@@ -919,6 +970,16 @@ export async function runWithAiPool<T>(
 
         if (isQuota) {
           const parsedInfo = extractApiError(err);
+          // If attempts remain, brief backoff before penalizing slot with a 60s cooldown
+          if (attempts < maxAttempts) {
+            const waitMs = Math.min(
+              5000,
+              Math.max(1800, (parsedInfo.retryAfterSeconds || 2) * 1000)
+            );
+            await new Promise((r) => setTimeout(r, waitMs));
+            continue;
+          }
+
           const cooldownSec = parsedInfo.retryAfterSeconds || 60;
           apiKeyPool.markSlotCooldown(
             currentSlot.slotId,
@@ -946,6 +1007,38 @@ export async function runWithAiPool<T>(
             agentRole,
             pausedForQuota: true,
             note: `Paused (${currentSlot.label} hit limit; no healthy fallback key left)`,
+          });
+          throw err;
+        }
+
+        const isInvalidKey =
+          msg.includes("api key not valid") ||
+          msg.includes("api_key_invalid");
+
+        if (isInvalidKey) {
+          apiKeyPool.markSlotCooldown(
+            currentSlot.slotId,
+            3600,
+            `${currentSlot.envName} rejected by Gemini API (invalid key)`
+          );
+          const rot = apiKeyPool.rotateKey(
+            agentRole,
+            `${currentSlot.label} rejected as invalid key`
+          );
+          if (rot.rotated && rot.toSlot && rot.toSlot.slotId !== currentSlot.slotId) {
+            currentSlot = rot.toSlot;
+            queueItem.status = "rotated";
+            queueItem.slotId = currentSlot.slotId;
+            queueItem.slotLabel = currentSlot.label;
+            keyCycles++;
+            attempts = 0;
+            break;
+          }
+          apiKeyPool.recordTaskFailure({
+            queueItem,
+            agentRole,
+            pausedForQuota: false,
+            note: "All configured API key slots returned invalid key.",
           });
           throw err;
         }
@@ -1163,15 +1256,17 @@ export async function runResearchAgent(params: {
 
   try {
     const researchPrompt = `Research the following video topic thoroughly so our educational animation is factually accurate, concrete, and tailored to this exact subject.
+Also investigate current trending YouTube Shorts angles, viral hooks, VidIQ keyword tags, search volume trends, and popular caption patterns for this topic.
 Topic: ${params.topic || "See source notes"}
 User notes/description: ${params.sourceText || "None provided"}
 Target Audience: ${params.audience || "Beginners and curious general viewers"}
 
 Provide a concise factual brief covering:
 1. Core mechanism / how it works step-by-step
-2. Real-world physical components, parts, or key figures/metrics involved
-3. Specific visual objects, photos, or diagrams that clearly explain each part
-4. Common misconceptions or mistakes to highlight.`;
+2. Trending YouTube Shorts hooks, viral angles & VidIQ keyword optimization insights
+3. Real-world physical components, parts, or key figures/metrics involved
+4. Specific visual objects, photos, or diagrams that clearly explain each part
+5. Common misconceptions or mistakes to highlight.`;
 
     const researchRes = await runWithAiPool(
       (ai) =>
@@ -1672,7 +1767,7 @@ export async function runVoiceAgent(params: {
     part.speechMetadata = { style: params.voiceDirection.trim() };
   }
 
-  const synthesizeWithModel = (modelName: string, maxAttempts = 1) =>
+  const synthesizeWithModel = (modelName: string, maxAttempts = 2) =>
     runWithAiPool(
       (ai) =>
         ai.models.generateContent({
@@ -1698,7 +1793,7 @@ export async function runVoiceAgent(params: {
   let activeModel = requestedModel;
   let response;
   try {
-    response = await synthesizeWithModel(requestedModel, 1);
+    response = await synthesizeWithModel(requestedModel, 2);
   } catch (primaryErr) {
     const primaryInfo = extractApiError(primaryErr);
     const alternateModel =
@@ -1707,6 +1802,7 @@ export async function runVoiceAgent(params: {
         : "gemini-3.8-flash-tts";
     if (primaryInfo.status === 429 || primaryInfo.status === 503) {
       activeModel = alternateModel;
+      await new Promise((r) => setTimeout(r, 1500));
       response = await synthesizeWithModel(activeModel, 2);
     } else {
       throw primaryErr;
