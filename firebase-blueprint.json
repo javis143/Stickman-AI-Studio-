@@ -1,0 +1,188 @@
+{
+  "entities": {
+    "UserAccount": {
+      "title": "UserAccount",
+      "description": "Root non-PII anchor record for an authenticated creator account.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Authentication UID matching the document ID."
+        },
+        "displayName": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Public display name from Google Sign-In."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the account anchor was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the account anchor was last updated."
+        }
+      },
+      "required": ["uid", "displayName", "createdAt", "updatedAt"]
+    },
+    "PrivateUserProfile": {
+      "title": "PrivateUserProfile",
+      "description": "Isolated PII record containing the user's verified email address.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Owner Firebase Auth UID."
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 254,
+          "description": "Verified account email address (PII)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "email", "createdAt", "updatedAt"]
+    },
+    "ShortsScheduleConfigRecord": {
+      "title": "ShortsScheduleConfigRecord",
+      "description": "Per-user 2/day JAVI Shorts production schedule configuration and prototype approval state.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "enabled": { "type": "boolean" },
+        "paused": { "type": "boolean" },
+        "prototypeApproved": { "type": "boolean" },
+        "characterApproved": { "type": "boolean" },
+        "timezone": { "type": "string", "maxLength": 64 },
+        "slot1Time": { "type": "string", "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$" },
+        "slot2Time": { "type": "string", "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$" },
+        "lastRunSlotKey": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerId",
+        "enabled",
+        "paused",
+        "prototypeApproved",
+        "characterApproved",
+        "timezone",
+        "slot1Time",
+        "slot2Time",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "SavedShortVideo": {
+      "title": "SavedShortVideo",
+      "description": "Persistent metadata, script, storyboard scenes, and QA audit for a generated JAVI Short (video 1..60). MP4 binary blobs are stored in IndexedDB Video Vault, never inside Firestore.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "videoNumber": { "type": "integer" },
+        "day": { "type": "integer" },
+        "slotOfDay": { "type": "integer" },
+        "topic": { "type": "string", "maxLength": 200 },
+        "description": { "type": "string", "maxLength": 600 },
+        "fileSlug": { "type": "string", "maxLength": 120 },
+        "outputFilename": { "type": "string", "maxLength": 140 },
+        "status": {
+          "type": "string",
+          "enum": [
+            "script_generated",
+            "scenes_generated",
+            "failed",
+            "ready_to_download",
+            "approved"
+          ]
+        },
+        "attempts": { "type": "integer" },
+        "lastError": { "type": "string", "maxLength": 500 },
+        "scriptTitle": { "type": "string", "maxLength": 200 },
+        "hookSummary": { "type": "string", "maxLength": 600 },
+        "researchSummary": { "type": "string", "maxLength": 4000 },
+        "scenes": {
+          "type": "array",
+          "description": "Bounded storyboard scene plans (max 8 scenes, no binary payloads)."
+        },
+        "durationSec": { "type": "number" },
+        "width": { "type": "integer" },
+        "height": { "type": "integer" },
+        "fps": { "type": "integer" },
+        "videoCodec": { "type": "string", "maxLength": 32 },
+        "audioCodec": { "type": "string", "maxLength": 32 },
+        "fileSizeBytes": { "type": "integer" },
+        "qaPassed": { "type": "boolean" },
+        "qaChecks": {
+          "type": "array",
+          "description": "Bounded 10-point quality audit results (max 15 checks)."
+        },
+        "completedAt": { "type": "string", "maxLength": 40 },
+        "approvedAt": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerId",
+        "videoNumber",
+        "day",
+        "slotOfDay",
+        "topic",
+        "description",
+        "fileSlug",
+        "outputFilename",
+        "status",
+        "attempts",
+        "scenes",
+        "qaPassed",
+        "qaChecks",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserAccount" },
+      "description": "Non-PII root account document for the signed-in creator."
+    },
+    "/users/{userId}/private/{docId}": {
+      "schema": { "$ref": "#/entities/PrivateUserProfile" },
+      "description": "Owner-only PII subcollection (profile doc) isolated from public/root paths."
+    },
+    "/users/{userId}/shortsConfig/{configId}": {
+      "schema": { "$ref": "#/entities/ShortsScheduleConfigRecord" },
+      "description": "Owner-only daily schedule settings document (`settings`)."
+    },
+    "/users/{userId}/shorts/{videoId}": {
+      "schema": { "$ref": "#/entities/SavedShortVideo" },
+      "description": "Owner-only per-video saved generation records (`v_01` to `v_60`)."
+    }
+  }
+}

@@ -227,20 +227,67 @@ export function ShortsDetailPanel({
                       Save .mp4 file
                     </button>
                   </div>
-                  <button
-                    type="button"
-                    disabled={mutating || isBusy}
-                    onClick={() => onRequestGenerate(job)}
-                    className="font-semibold text-[#4a4e57] hover:text-[#121316] disabled:text-[#9ca0a8] cursor-pointer"
-                  >
-                    {isActiveNow ? "Rendering..." : "Regenerate video"}
-                  </button>
+                  {job.status === "approved" ? (
+                    <span className="inline-flex items-center gap-1 font-semibold text-[#15803d]">
+                      <ShieldCheck className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>Approved &amp; Saved (Locked)</span>
+                    </span>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={mutating || isBusy}
+                      onClick={() => onRequestGenerate(job)}
+                      className="font-semibold text-[#4a4e57] hover:text-[#121316] disabled:text-[#9ca0a8] cursor-pointer"
+                    >
+                      {isActiveNow ? "Rendering..." : "Regenerate video"}
+                    </button>
+                  )}
                 </div>
                 <p className="text-[11px] text-[#6e737d] leading-relaxed">
-                  Direct single video download: saves <strong>{job.outputFilename}</strong> alone directly into your phone&apos;s Downloads folder. No ZIP archive.
+                  {job.vaultSaved
+                    ? "Saved in this browser's Video Vault for instant offline replay & single-file MP4 download across sessions."
+                    : `Direct single video download: saves ${job.outputFilename} alone directly into your phone's Downloads folder. No ZIP archive.`}
                 </p>
               </div>
             </>
+          ) : job.status === "ready_to_download" || job.status === "approved" ? (
+            <div className="border border-[#bbf7d0] rounded-xl p-3.5 bg-[#f0fdf4] space-y-2.5">
+              <div className="flex items-center gap-2 text-xs font-semibold text-[#15803d]">
+                <ShieldCheck className="w-4 h-4 shrink-0" aria-hidden="true" />
+                <span>
+                  {job.status === "approved"
+                    ? "Already Generated & Approved in Cloud"
+                    : "Already Generated & Saved in Cloud"}
+                </span>
+              </div>
+              <p className="text-xs text-[#166534] leading-relaxed">
+                Your script, scenes, publishing copy, and quality audit are preserved in the cloud so this video won&apos;t be regenerated automatically. The MP4 binary is stored on the browser where it was rendered; if you need the MP4 file on this browser, you can explicitly re-render it.
+              </p>
+              <div className="flex flex-wrap items-center gap-2">
+                {onOpenTheater && (
+                  <StudioButton
+                    variant="secondary"
+                    size="md"
+                    icon={<Eye className="w-4 h-4" aria-hidden="true" />}
+                    onClick={() => onOpenTheater(job.videoNumber, false)}
+                  >
+                    Theater View
+                  </StudioButton>
+                )}
+                {job.status !== "approved" && (
+                  <StudioButton
+                    variant="secondary"
+                    size="md"
+                    disabled={mutating || isBusy}
+                    loading={isActiveNow}
+                    icon={<RotateCcw className="w-4 h-4" aria-hidden="true" />}
+                    onClick={() => onRequestGenerate(job)}
+                  >
+                    Re-render MP4 on This Device
+                  </StudioButton>
+                )}
+              </div>
+            </div>
           ) : (
             <div className="border border-[#e3e4df] rounded-xl p-3.5 bg-[#fafaf8] space-y-2.5">
               <p className="text-xs text-[#4a4e57] leading-relaxed">

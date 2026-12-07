@@ -1,0 +1,251 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // 1. Global Safety Net (Default Deny Catch-All)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // 2. Global Security & Validation Primitives
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isVerifiedOwner(userId) {
+      return isVerifiedUser() && request.auth.uid == userId;
+    }
+
+    function hasValidParentUser(userId) {
+      return exists(/databases/$(database)/documents/users/$(userId)) &&
+        get(/databases/$(database)/documents/users/$(userId)).data.uid == request.auth.uid;
+    }
+
+    function isOptionalString(data, key, maxLen) {
+      return !(key in data.keys()) || data[key] == null || (data[key] is string && data[key].size() <= maxLen);
+    }
+
+    function isOptionalNumber(data, key) {
+      return !(key in data.keys()) || data[key] == null || (data[key] is number);
+    }
+
+    // 3. Standalone Validation Blueprints (Anti-Update-Gap)
+    function isValidUserAccount(data, userId) {
+      return data.keys().hasAll(['uid', 'displayName', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'displayName', 'createdAt', 'updatedAt']) &&
+        data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 &&
+        data.uid == userId && data.uid == request.auth.uid &&
+        data.displayName is string && data.displayName.size() <= 120 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidPrivateProfile(data, userId) {
+      return data.keys().hasAll(['ownerId', 'email', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['ownerId', 'email', 'createdAt', 'updatedAt']) &&
+        data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 &&
+        data.ownerId == userId && data.ownerId == request.auth.uid &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 254 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidShortsScheduleConfig(data, userId) {
+      return data.keys().hasAll([
+          'ownerId', 'enabled', 'paused', 'prototypeApproved', 'characterApproved',
+          'timezone', 'slot1Time', 'slot2Time', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId', 'enabled', 'paused', 'prototypeApproved', 'characterApproved',
+          'timezone', 'slot1Time', 'slot2Time', 'lastRunSlotKey', 'createdAt', 'updatedAt'
+        ]) &&
+        data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 &&
+        data.ownerId == userId && data.ownerId == request.auth.uid &&
+        data.enabled is bool &&
+        data.paused is bool &&
+        data.prototypeApproved is bool &&
+        data.characterApproved is bool &&
+        data.timezone is string && data.timezone.size() >= 2 && data.timezone.size() <= 64 &&
+        data.slot1Time is string && data.slot1Time.size() == 5 && data.slot1Time.matches('^([01]\\d|2[0-3]):[0-5]\\d$') &&
+        data.slot2Time is string && data.slot2Time.size() == 5 && data.slot2Time.matches('^([01]\\d|2[0-3]):[0-5]\\d$') &&
+        isOptionalString(data, 'lastRunSlotKey', 64) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidShortVideo(data, userId) {
+      return data.keys().hasAll([
+          'ownerId', 'videoNumber', 'day', 'slotOfDay', 'topic', 'description',
+          'fileSlug', 'outputFilename', 'status', 'attempts', 'scenes',
+          'qaPassed', 'qaChecks', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId', 'videoNumber', 'day', 'slotOfDay', 'topic', 'description',
+          'fileSlug', 'outputFilename', 'status', 'attempts', 'lastError',
+          'scriptTitle', 'hookSummary', 'researchSummary', 'scenes',
+          'durationSec', 'width', 'height', 'fps', 'videoCodec', 'audioCodec',
+          'fileSizeBytes', 'qaPassed', 'qaChecks', 'completedAt', 'approvedAt',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 &&
+        data.ownerId == userId && data.ownerId == request.auth.uid &&
+        data.videoNumber is int && data.videoNumber >= 1 && data.videoNumber <= 60 &&
+        data.day is int && data.day >= 1 && data.day <= 30 &&
+        data.slotOfDay is int && (data.slotOfDay == 1 || data.slotOfDay == 2) &&
+        data.topic is string && data.topic.size() >= 1 && data.topic.size() <= 200 &&
+        data.description is string && data.description.size() >= 1 && data.description.size() <= 600 &&
+        data.fileSlug is string && data.fileSlug.size() >= 1 && data.fileSlug.size() <= 120 &&
+        data.outputFilename is string && data.outputFilename.size() >= 5 && data.outputFilename.size() <= 140 &&
+        data.status is string && data.status in ['script_generated', 'scenes_generated', 'failed', 'ready_to_download', 'approved'] &&
+        data.attempts is int && data.attempts >= 0 && data.attempts <= 500 &&
+        isOptionalString(data, 'lastError', 500) &&
+        isOptionalString(data, 'scriptTitle', 200) &&
+        isOptionalString(data, 'hookSummary', 600) &&
+        isOptionalString(data, 'researchSummary', 4000) &&
+        data.scenes is list && data.scenes.size() <= 8 &&
+        (data.scenes.size() == 0 || (
+          data.scenes[0] is map &&
+          data.scenes[0].id is string && data.scenes[0].id.size() <= 64 &&
+          data.scenes[0].title is string && data.scenes[0].title.size() <= 160 &&
+          data.scenes[0].narration is string && data.scenes[0].narration.size() <= 600
+        )) &&
+        isOptionalNumber(data, 'durationSec') &&
+        isOptionalNumber(data, 'width') &&
+        isOptionalNumber(data, 'height') &&
+        isOptionalNumber(data, 'fps') &&
+        isOptionalString(data, 'videoCodec', 32) &&
+        isOptionalString(data, 'audioCodec', 32) &&
+        isOptionalNumber(data, 'fileSizeBytes') &&
+        data.qaPassed is bool &&
+        data.qaChecks is list && data.qaChecks.size() <= 15 &&
+        (data.qaChecks.size() == 0 || (
+          data.qaChecks[0] is map &&
+          data.qaChecks[0].id is string && data.qaChecks[0].id.size() <= 64 &&
+          data.qaChecks[0].label is string && data.qaChecks[0].label.size() <= 160 &&
+          data.qaChecks[0].passed is bool
+        )) &&
+        isOptionalString(data, 'completedAt', 40) &&
+        isOptionalString(data, 'approvedAt', 40) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    // 4. Collection Match Blocks
+    match /users/{userId} {
+      allow get: if isVerifiedOwner(userId) && isValidId(userId);
+      allow list: if false;
+      allow create: if isVerifiedOwner(userId) &&
+        isValidId(userId) &&
+        isValidUserAccount(incoming(), userId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isVerifiedOwner(userId) &&
+        isValidId(userId) &&
+        isValidUserAccount(incoming(), userId) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'updatedAt']);
+      allow delete: if false;
+
+      match /private/{docId} {
+        allow get: if isVerifiedOwner(userId) && isValidId(docId) && docId == 'profile';
+        allow list: if false;
+        allow create: if isVerifiedOwner(userId) &&
+          isValidId(docId) && docId == 'profile' &&
+          isValidPrivateProfile(incoming(), userId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          hasValidParentUser(userId);
+        allow update: if isVerifiedOwner(userId) &&
+          isValidId(docId) && docId == 'profile' &&
+          isValidPrivateProfile(incoming(), userId) &&
+          hasValidParentUser(userId) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['email', 'updatedAt']);
+        allow delete: if false;
+      }
+
+      match /shortsConfig/{configId} {
+        allow get: if isVerifiedOwner(userId) && isValidId(configId) && configId == 'settings';
+        allow list: if isVerifiedOwner(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isVerifiedOwner(userId) &&
+          isValidId(configId) && configId == 'settings' &&
+          isValidShortsScheduleConfig(incoming(), userId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          hasValidParentUser(userId);
+        allow update: if isVerifiedOwner(userId) &&
+          isValidId(configId) && configId == 'settings' &&
+          isValidShortsScheduleConfig(incoming(), userId) &&
+          hasValidParentUser(userId) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'enabled', 'paused', 'prototypeApproved', 'characterApproved',
+            'timezone', 'slot1Time', 'slot2Time', 'lastRunSlotKey', 'updatedAt'
+          ]);
+        allow delete: if false;
+      }
+
+      match /shorts/{videoId} {
+        allow get: if isVerifiedOwner(userId) && isValidId(videoId);
+        allow list: if isVerifiedOwner(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isVerifiedOwner(userId) &&
+          isValidId(videoId) &&
+          videoId.matches('^v_(0[1-9]|[1-5][0-9]|60)$') &&
+          isValidShortVideo(incoming(), userId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          hasValidParentUser(userId);
+        allow update: if isVerifiedOwner(userId) &&
+          isValidId(videoId) &&
+          videoId.matches('^v_(0[1-9]|[1-5][0-9]|60)$') &&
+          isValidShortVideo(incoming(), userId) &&
+          hasValidParentUser(userId) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().videoNumber == existing().videoNumber &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          existing().status != 'approved' && (
+            // Action: Approve completed video (transitions to terminal 'approved' state)
+            (
+              existing().status == 'ready_to_download' &&
+              incoming().status == 'approved' &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['status', 'approvedAt', 'updatedAt'])
+            ) ||
+            // Action: Update/Regenerate unapproved video production metadata & QA
+            (
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'status', 'attempts', 'lastError', 'scriptTitle', 'hookSummary',
+                'researchSummary', 'scenes', 'durationSec', 'width', 'height',
+                'fps', 'videoCodec', 'audioCodec', 'fileSizeBytes', 'qaPassed',
+                'qaChecks', 'completedAt', 'updatedAt'
+              ])
+            )
+          );
+        allow delete: if false;
+      }
+    }
+  }
+}

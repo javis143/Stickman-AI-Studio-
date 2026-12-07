@@ -2,8 +2,11 @@ import {
   Archive,
   CalendarClock,
   ChevronRight,
+  Cloud,
   Download,
   Eye,
+  HardDrive,
+  LogIn,
   Pause,
   Play,
   RefreshCw,
@@ -14,11 +17,23 @@ import {
   Upload,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useFirebaseAuth } from "../contexts/FirebaseContext";
+import {
+  isPersistableStatus,
+  loadUserShortsLibrary,
+  saveScheduleConfigToFirestore,
+  saveShortToFirestore,
+} from "../services/shortsFirestore";
 import type {
   ShortsDashboardState,
   ShortsVideoJob,
 } from "../types/studio";
-import { downloadVideoOrAsset } from "../utils/download";
+import { downloadShortMp4WithVault, downloadVideoOrAsset } from "../utils/download";
+import {
+  fetchAndCacheMp4InVault,
+  listAllVaultVideos,
+  listVaultSummaries,
+} from "../utils/videoVault";
 import { ShortsDetailPanel, formatBytes } from "./ShortsDetailPanel";
 import { ShortsPreviewModal } from "./ShortsPreviewModal";
 import {
@@ -117,37 +132,240 @@ export function ShortsStudio() {
     null
   );
   const [pendingCharFile, setPendingCharFile] = useState<File | null>(null);
+  const [vaultSavedCount, setVaultSavedCount] = useState(0);
+  const [cloudSyncing, setCloudSyncing] = useState(false);
 
   const charUploadRef = useRef<HTMLInputElement | null>(null);
+  const vaultUrlsRef = useRef<
+    Map<
+      number,
+      { mp4Url: string; thumbUrl: string | null; fileSizeBytes: number; savedAt: string }
+    >
+  >(new Map());
+  const cachingSetRef = useRef<Set<number>>(new Set());
+  const syncedFingerprintRef = useRef<Map<number, string>>(new Map());
+  const didInitialHydrateRef = useRef<string | null>(null);
 
-  const fetchState = useCallback(async (quiet = false) => {
-    if (!quiet) setLoading(true);
-    try {
-      const res = await fetch("/api/shorts/state", { cache: "no-store" });
-      if (!res.ok) throw new Error("Failed to load JAVI Shorts schedule.");
-      const json = (await res.json()) as ShortsDashboardState;
-      setData(json);
-      if (!quiet) {
-        setTimezoneDraft(json.schedule.timezone);
-        setSlot1Draft(json.schedule.slot1Time);
-        setSlot2Draft(json.schedule.slot2Time);
+  const { user, authReady, authBusy, authError, signIn, clearAuthError } =
+    useFirebaseAuth();
+
+  // Revoke object URLs on unmount
+  useEffect(() => {
+    const map = vaultUrlsRef.current;
+    return () => {
+      for (const entry of map.values()) {
+        URL.revokeObjectURL(entry.mp4Url);
+        if (entry.thumbUrl) URL.revokeObjectURL(entry.thumbUrl);
       }
-    } catch (err) {
-      if (!quiet) {
-        setError(
-          err instanceof Error
-            ? err.message
-            : "Could not load JAVI Shorts Studio state."
-        );
-      }
-    } finally {
-      if (!quiet) setLoading(false);
-    }
+      map.clear();
+    };
   }, []);
+
+  const enrichStateWithVault = useCallback(
+    async (raw: ShortsDashboardState): Promise<ShortsDashboardState> => {
+      const vaultEntries = await listAllVaultVideos();
+      const byNum = new Map(vaultEntries.map((v) => [v.videoNumber, v]));
+      setVaultSavedCount(vaultEntries.length);
+
+      const enrichedJobs = raw.jobs.map((job) => {
+        const entry = byNum.get(job.videoNumber);
+        if (entry) {
+          let cached = vaultUrlsRef.current.get(job.videoNumber);
+          if (!cached || cached.savedAt !== entry.savedAt) {
+            if (cached) {
+              URL.revokeObjectURL(cached.mp4Url);
+              if (cached.thumbUrl) URL.revokeObjectURL(cached.thumbUrl);
+            }
+            cached = {
+              mp4Url: URL.createObjectURL(entry.mp4Blob),
+              thumbUrl: entry.thumbBlob
+                ? URL.createObjectURL(entry.thumbBlob)
+                : null,
+              fileSizeBytes: entry.fileSizeBytes,
+              savedAt: entry.savedAt,
+            };
+            vaultUrlsRef.current.set(job.videoNumber, cached);
+          }
+
+          return {
+            ...job,
+            mp4Url: job.mp4Url || cached.mp4Url,
+            thumbnailUrl: job.thumbnailUrl || cached.thumbUrl,
+            fileSizeBytes: job.fileSizeBytes || cached.fileSizeBytes,
+            durationSec: job.durationSec || entry.durationSec || null,
+            width: job.width || entry.width || null,
+            height: job.height || entry.height || null,
+            vaultSaved: true,
+            vaultSavedAt: entry.savedAt,
+          };
+        }
+        return {
+          ...job,
+          vaultSaved: false,
+          vaultSavedAt: null,
+        };
+      });
+
+      // Auto-cache newly rendered server MP4s into IndexedDB Video Vault in the background
+      for (const job of enrichedJobs) {
+        if (
+          job.mp4Url &&
+          !job.mp4Url.startsWith("blob:") &&
+          !byNum.has(job.videoNumber) &&
+          !cachingSetRef.current.has(job.videoNumber)
+        ) {
+          cachingSetRef.current.add(job.videoNumber);
+          void fetchAndCacheMp4InVault(job)
+            .then((saved) => {
+              if (saved) {
+                setVaultSavedCount((prev) => prev + 1);
+                setData((curr) =>
+                  curr
+                    ? {
+                        ...curr,
+                        jobs: curr.jobs.map((j) =>
+                          j.videoNumber === job.videoNumber
+                            ? { ...j, vaultSaved: true, vaultSavedAt: saved.savedAt }
+                            : j
+                        ),
+                      }
+                    : curr
+                );
+              }
+            })
+            .catch(() => {})
+            .finally(() => {
+              cachingSetRef.current.delete(job.videoNumber);
+            });
+        }
+      }
+
+      return { ...raw, jobs: enrichedJobs };
+    },
+    []
+  );
+
+  const syncCompletedJobsToFirestore = useCallback(
+    async (dashboardState: ShortsDashboardState) => {
+      if (!user || !user.emailVerified) return;
+      for (const job of dashboardState.jobs) {
+        if (!isPersistableStatus(job.status)) continue;
+        const fp = `${job.status}|${job.attempts}|${job.updatedAt}|${job.qaPassed}`;
+        if (syncedFingerprintRef.current.get(job.videoNumber) === fp) continue;
+        try {
+          await saveShortToFirestore(user, job);
+          syncedFingerprintRef.current.set(job.videoNumber, fp);
+        } catch (err) {
+          console.error(
+            `Cloud sync error for Video #${job.videoNumber}:`,
+            err
+          );
+        }
+      }
+    },
+    [user]
+  );
+
+  const fetchState = useCallback(
+    async (quiet = false) => {
+      if (!quiet) setLoading(true);
+      try {
+        const res = await fetch("/api/shorts/state", { cache: "no-store" });
+        if (!res.ok) throw new Error("Failed to load JAVI Shorts schedule.");
+        const json = (await res.json()) as ShortsDashboardState;
+        const enriched = await enrichStateWithVault(json);
+        setData(enriched);
+        if (!quiet) {
+          setTimezoneDraft(enriched.schedule.timezone);
+          setSlot1Draft(enriched.schedule.slot1Time);
+          setSlot2Draft(enriched.schedule.slot2Time);
+        }
+        void syncCompletedJobsToFirestore(enriched);
+      } catch (err) {
+        if (!quiet) {
+          setError(
+            err instanceof Error
+              ? err.message
+              : "Could not load JAVI Shorts Studio state."
+          );
+        }
+      } finally {
+        if (!quiet) setLoading(false);
+      }
+    },
+    [enrichStateWithVault, syncCompletedJobsToFirestore]
+  );
 
   useEffect(() => {
     fetchState(false);
   }, [fetchState]);
+
+  // Rehydrate server & local state from Firestore + IndexedDB Video Vault on boot / Google Sign-In
+  useEffect(() => {
+    if (!authReady) return;
+    const syncKey = user?.uid || "local_vault_only";
+    if (didInitialHydrateRef.current === syncKey) return;
+    didInitialHydrateRef.current = syncKey;
+
+    let active = true;
+    async function hydrateSavedLibrary() {
+      setCloudSyncing(Boolean(user));
+      try {
+        const vaultSummaries = await listVaultSummaries();
+        let cloudShorts: unknown[] = [];
+        let cloudSchedule: unknown = null;
+
+        if (user && user.emailVerified) {
+          const lib = await loadUserShortsLibrary(user.uid);
+          cloudShorts = lib.shorts;
+          cloudSchedule = lib.schedule;
+          for (const sc of lib.shorts) {
+            const fp = `${sc.status}|${sc.attempts}|${sc.qaPassed}`;
+            syncedFingerprintRef.current.set(sc.videoNumber, fp);
+          }
+        }
+
+        if (
+          cloudShorts.length > 0 ||
+          cloudSchedule ||
+          vaultSummaries.length > 0
+        ) {
+          const syncRes = await fetch("/api/shorts/sync-saved", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              shorts: cloudShorts,
+              schedule: cloudSchedule,
+              vaultSummaries,
+            }),
+          });
+          if (syncRes.ok && active) {
+            const synced = (await syncRes.json()) as ShortsDashboardState;
+            const enriched = await enrichStateWithVault(synced);
+            setData(enriched);
+            setTimezoneDraft(enriched.schedule.timezone);
+            setSlot1Draft(enriched.schedule.slot1Time);
+            setSlot2Draft(enriched.schedule.slot2Time);
+            if (user && user.emailVerified) {
+              await syncCompletedJobsToFirestore(enriched);
+              if (!cloudSchedule) {
+                await saveScheduleConfigToFirestore(user, enriched.schedule);
+              }
+            }
+          }
+        }
+      } catch (err) {
+        console.error("Failed to hydrate saved Shorts library:", err);
+      } finally {
+        if (active) setCloudSyncing(false);
+      }
+    }
+
+    void hydrateSavedLibrary();
+    return () => {
+      active = false;
+    };
+  }, [authReady, user, enrichStateWithVault, syncCompletedJobsToFirestore]);
 
   useEffect(() => {
     const isRunning = Boolean(data?.activeJobNumber);
@@ -158,7 +376,7 @@ export function ShortsStudio() {
     return () => window.clearInterval(id);
   }, [data?.activeJobNumber, fetchState]);
 
-  const executeGenerateVideo = async (videoNumber: number) => {
+  const executeGenerateVideo = async (videoNumber: number, force = false) => {
     setError(null);
     setNotice(null);
     setSelectedVideoNum(videoNumber);
@@ -166,6 +384,8 @@ export function ShortsStudio() {
     try {
       const res = await fetch(`/api/shorts/generate/${videoNumber}`, {
         method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ force }),
       });
       const json = (await res.json()) as ShortsDashboardState & {
         error?: string;
@@ -173,7 +393,8 @@ export function ShortsStudio() {
       if (!res.ok) {
         throw new Error(json.error || `Failed to start Video #${videoNumber}.`);
       }
-      setData(json);
+      const enriched = await enrichStateWithVault(json);
+      setData(enriched);
       setNotice(
         `Started automated production for Video #${String(videoNumber).padStart(
           2,
@@ -190,11 +411,24 @@ export function ShortsStudio() {
   };
 
   const handleRequestGenerate = (job: ShortsVideoJob) => {
-    if (job.mp4Url) {
+    if (job.status === "approved") {
+      setNotice(
+        `Video #${String(job.videoNumber).padStart(
+          2,
+          "0"
+        )} is already approved and locked in your saved library so it won't be regenerated accidentally.`
+      );
+      return;
+    }
+    if (
+      job.status === "ready_to_download" ||
+      Boolean(job.mp4Url) ||
+      Boolean(job.vaultSaved)
+    ) {
       setConfirmRegenJob(job);
       return;
     }
-    executeGenerateVideo(job.videoNumber);
+    executeGenerateVideo(job.videoNumber, false);
   };
 
   const handleApproveVideo = async (
@@ -214,14 +448,24 @@ export function ShortsStudio() {
         error?: string;
       };
       if (!res.ok) throw new Error(json.error || "Approval failed.");
-      setData(json);
+      const enriched = await enrichStateWithVault(json);
+      setData(enriched);
+      if (user && user.emailVerified) {
+        const approvedJob = enriched.jobs.find(
+          (j) => j.videoNumber === videoNumber
+        );
+        if (approvedJob) {
+          await saveShortToFirestore(user, approvedJob);
+        }
+        await saveScheduleConfigToFirestore(user, enriched.schedule);
+      }
       setNotice(
         enableSchedule
           ? "Video #01 approved and daily 2-video schedule enabled (Africa/Douala)."
           : `Video #${String(videoNumber).padStart(
               2,
               "0"
-            )} marked as Approved (kept private for manual upload).`
+            )} marked as Approved and locked in your saved library.`
       );
     } catch (err) {
       setError(err instanceof Error ? err.message : "Approval failed.");
@@ -244,7 +488,11 @@ export function ShortsStudio() {
         error?: string;
       };
       if (!res.ok) throw new Error(json.error || "Schedule update failed.");
-      setData(json);
+      const enriched = await enrichStateWithVault(json);
+      setData(enriched);
+      if (user && user.emailVerified) {
+        await saveScheduleConfigToFirestore(user, enriched.schedule);
+      }
       setNotice("Daily production schedule updated.");
     } catch (err) {
       setError(
@@ -256,13 +504,22 @@ export function ShortsStudio() {
   };
 
   const handleDownloadMp4 = async (job: ShortsVideoJob) => {
-    if (!job.mp4Url) return;
+    if (!job.mp4Url && !job.vaultSaved) return;
     setError(null);
     setDownloadingKey(job.outputFilename);
     try {
-      await downloadVideoOrAsset(job.mp4Url, job.outputFilename);
+      await downloadShortMp4WithVault(
+        job.videoNumber,
+        job.mp4Url,
+        job.outputFilename,
+        {
+          durationSec: job.durationSec,
+          width: job.width,
+          height: job.height,
+        }
+      );
       setNotice(
-        `Downloaded ${job.outputFilename} alone (single MP4 video file, no ZIP). Check your Downloads folder.`
+        `Downloaded ${job.outputFilename} alone (single MP4 video file, no ZIP). Also saved in this browser's Video Vault.`
       );
     } catch (err) {
       setError(
@@ -715,11 +972,58 @@ export function ShortsStudio() {
           </div>
         )}
 
-        {error && (
+        {/* Persistent Cloud Library & Browser Video Vault Sync Bar */}
+        <div className="pt-2 border-t border-[#e3e4df] flex flex-wrap items-center justify-between gap-3 text-xs">
+          <div className="flex flex-wrap items-center gap-3 text-[#4a4e57]">
+            <span className="inline-flex items-center gap-1.5 font-medium text-[#121316]">
+              <HardDrive className="w-3.5 h-3.5 text-[#15803d]" aria-hidden="true" />
+              <span>Video Vault: {vaultSavedCount} MP4s saved on this device</span>
+            </span>
+            <span aria-hidden="true" className="text-[#cdd0c8]">
+              |
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <Cloud
+                className={`w-3.5 h-3.5 ${
+                  user ? "text-[#15803d]" : "text-[#6e737d]"
+                }`}
+                aria-hidden="true"
+              />
+              {user ? (
+                <span>
+                  {cloudSyncing
+                    ? "Syncing cloud library..."
+                    : `Cloud Library synced (${user.email || user.displayName}) · Already-generated videos are skipped automatically`}
+                </span>
+              ) : (
+                <span>
+                  Sign in with Google to save your generated Shorts list &amp; schedule across server restarts
+                </span>
+              )}
+            </span>
+          </div>
+
+          {authReady && !user && (
+            <StudioButton
+              variant="secondary"
+              size="sm"
+              loading={authBusy}
+              icon={<LogIn className="w-3.5 h-3.5 text-[#15803d]" aria-hidden="true" />}
+              onClick={() => signIn()}
+            >
+              Sign in with Google
+            </StudioButton>
+          )}
+        </div>
+
+        {(error || authError) && (
           <ToastBanner
             tone="error"
-            message={error}
-            onDismiss={() => setError(null)}
+            message={error || authError || ""}
+            onDismiss={() => {
+              setError(null);
+              clearAuthError();
+            }}
           />
         )}
         {notice && (
@@ -918,27 +1222,37 @@ export function ShortsStudio() {
                     </StudioButton>
                   )}
 
-                  <StudioButton
-                    variant={job.mp4Url ? "secondary" : "primary"}
-                    size="sm"
-                    className={job.mp4Url ? "" : "flex-1 sm:flex-none"}
-                    disabled={mutating || isBusy}
-                    loading={isActiveNow}
-                    icon={
-                      job.status === "failed" ? (
-                        <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
-                      ) : (
-                        <Play className="w-3.5 h-3.5" aria-hidden="true" />
-                      )
-                    }
-                    onClick={() => handleRequestGenerate(job)}
-                  >
-                    {job.status === "failed"
-                      ? "Retry"
-                      : job.mp4Url
-                      ? "Regenerate"
-                      : "Generate Now"}
-                  </StudioButton>
+                  {job.status !== "approved" && (
+                    <StudioButton
+                      variant={
+                        job.status === "ready_to_download" || job.mp4Url
+                          ? "secondary"
+                          : "primary"
+                      }
+                      size="sm"
+                      className={
+                        job.status === "ready_to_download" || job.mp4Url
+                          ? ""
+                          : "flex-1 sm:flex-none"
+                      }
+                      disabled={mutating || isBusy}
+                      loading={isActiveNow}
+                      icon={
+                        job.status === "failed" ? (
+                          <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
+                        ) : (
+                          <Play className="w-3.5 h-3.5" aria-hidden="true" />
+                        )
+                      }
+                      onClick={() => handleRequestGenerate(job)}
+                    >
+                      {job.status === "failed"
+                        ? "Retry"
+                        : job.status === "ready_to_download" || job.mp4Url
+                        ? "Regenerate"
+                        : "Generate Now"}
+                    </StudioButton>
+                  )}
 
                   <StudioButton
                     variant="secondary"
@@ -1136,20 +1450,24 @@ export function ShortsStudio() {
                                   <Download className="w-3.5 h-3.5" aria-hidden="true" />
                                 </button>
                               )}
-                              <button
-                                type="button"
-                                disabled={mutating || isBusy}
-                                onClick={() => handleRequestGenerate(job)}
-                                className="min-h-[32px] px-2.5 py-1 text-xs font-semibold text-[#121316] bg-white hover:bg-[#f1f2ef] disabled:text-[#9ca0a8] border border-[#e3e4df] rounded-md whitespace-nowrap cursor-pointer"
-                              >
-                                {isActiveNow
-                                  ? "Running"
-                                  : job.status === "failed"
-                                  ? "Retry"
-                                  : job.mp4Url
-                                  ? "Redo"
-                                  : "Generate"}
-                              </button>
+                              {job.status !== "approved" && (
+                                <button
+                                  type="button"
+                                  disabled={mutating || isBusy}
+                                  onClick={() => handleRequestGenerate(job)}
+                                  className="min-h-[32px] px-2.5 py-1 text-xs font-semibold text-[#121316] bg-white hover:bg-[#f1f2ef] disabled:text-[#9ca0a8] border border-[#e3e4df] rounded-md whitespace-nowrap cursor-pointer"
+                                >
+                                  {isActiveNow
+                                    ? "Running"
+                                    : job.status === "failed"
+                                    ? "Retry"
+                                    : job.status === "ready_to_download" ||
+                                      job.mp4Url ||
+                                      job.vaultSaved
+                                    ? "Redo"
+                                    : "Generate"}
+                                </button>
+                              )}
                             </div>
                           </td>
                         </tr>
@@ -1238,19 +1556,23 @@ export function ShortsStudio() {
                               MP4 Alone
                             </StudioButton>
                           )}
-                          <StudioButton
-                            variant="secondary"
-                            size="sm"
-                            disabled={mutating || isBusy}
-                            loading={isActiveNow}
-                            onClick={() => handleRequestGenerate(job)}
-                          >
-                            {job.status === "failed"
-                              ? "Retry"
-                              : job.mp4Url
-                              ? "Redo"
-                              : "Generate"}
-                          </StudioButton>
+                          {job.status !== "approved" && (
+                            <StudioButton
+                              variant="secondary"
+                              size="sm"
+                              disabled={mutating || isBusy}
+                              loading={isActiveNow}
+                              onClick={() => handleRequestGenerate(job)}
+                            >
+                              {job.status === "failed"
+                                ? "Retry"
+                                : job.status === "ready_to_download" ||
+                                  job.mp4Url ||
+                                  job.vaultSaved
+                                ? "Redo"
+                                : "Generate"}
+                            </StudioButton>
+                          )}
                         </div>
                       </div>
                     </div>
@@ -1345,15 +1667,17 @@ export function ShortsStudio() {
         open={Boolean(confirmRegenJob)}
         title={
           confirmRegenJob
-            ? `Regenerate Video #${String(confirmRegenJob.videoNumber).padStart(
-                2,
-                "0"
-              )}?`
+            ? `Regenerate already-saved Video #${String(
+                confirmRegenJob.videoNumber
+              ).padStart(2, "0")}?`
             : ""
         }
         description={
           confirmRegenJob
-            ? `A verified MP4 (${confirmRegenJob.outputFilename}) already exists. Regenerating will replace this render file with a freshly produced version without creating duplicate queue entries.`
+            ? `Video #${String(confirmRegenJob.videoNumber).padStart(
+                2,
+                "0"
+              )} (${confirmRegenJob.outputFilename}) is already generated and saved. Regenerating will replace the saved script and MP4 file.`
             : ""
         }
         confirmLabel="Regenerate MP4"
@@ -1363,7 +1687,7 @@ export function ShortsStudio() {
         onConfirm={() => {
           const num = confirmRegenJob?.videoNumber;
           setConfirmRegenJob(null);
-          if (num) executeGenerateVideo(num);
+          if (num) executeGenerateVideo(num, true);
         }}
       />
 

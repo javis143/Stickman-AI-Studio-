@@ -295,12 +295,16 @@ export function loadShortsState(): ShortsStoreState {
 
     if (
       (merged.status === "ready_to_download" || merged.status === "approved") &&
+      merged.mp4Url &&
+      !merged.mp4Url.startsWith("blob:") &&
       !fileExistsOnDisk(merged.mp4Url)
     ) {
-      merged.status = "failed";
       merged.mp4Url = null;
-      merged.qaPassed = false;
-      merged.lastError = "Rendered MP4 file missing on disk — click Retry to re-render cleanly.";
+      if (!merged.qaPassed) {
+        merged.status = "failed";
+        merged.lastError =
+          "Rendered MP4 file missing on disk — click Retry to re-render cleanly.";
+      }
       mutatedOnLoad = true;
     }
 

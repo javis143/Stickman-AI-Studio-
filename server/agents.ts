@@ -38,6 +38,7 @@ export interface AiPoolCallOptions {
   maxAttempts?: number;
   apiVersion?: string;
   timeoutMs?: number;
+  skipSlotPenaltyOnQuota?: boolean;
 }
 
 interface InternalKeySlot {
@@ -100,6 +101,7 @@ interface PersistedTelemetry {
   slots: Record<
     string,
     {
+      maskedKey?: string;
       creditsUsed: number;
       creditBudget: number;
       tokensUsed: number;
@@ -252,6 +254,7 @@ class AgentPoolManager {
         this.slots.map((s) => [
           s.slotId,
           {
+            maskedKey: s.maskedKey,
             creditsUsed: s.creditsUsed,
             creditBudget: s.creditBudget,
             tokensUsed: s.tokensUsed,
@@ -273,13 +276,20 @@ class AgentPoolManager {
 
   private lastEnvFingerprint = "";
 
+  private isCandidateEnvName(name: string): boolean {
+    if (/maps|firebase|oauth|stripe|session|database|sql/i.test(name)) {
+      return false;
+    }
+    return (
+      /^(GEMINI|GOOGLE|GENAI|AI_STUDIO)[A-Z0-9_]*_KEYS?(_[A-Z0-9_]+)?$/i.test(name) ||
+      /^API_?KEYS?(_[A-Z0-9_]+)?$/i.test(name)
+    );
+  }
+
   private computeEnvFingerprint(): string {
     const parts: string[] = [];
     for (const [k, v] of Object.entries(process.env)) {
-      if (
-        /^(GEMINI|GOOGLE)?_?API_?KEYS?(_\d+)?$/i.test(k) &&
-        typeof v === "string"
-      ) {
+      if (this.isCandidateEnvName(k) && typeof v === "string") {
         parts.push(`${k}=${v.length}:${v.slice(0, 4)}:${v.slice(-4)}`);
       }
     }
@@ -335,10 +345,7 @@ class AgentPoolManager {
     }
 
     for (const [k, v] of Object.entries(process.env)) {
-      if (
-        /^(GEMINI|GOOGLE)?_?API_?KEYS?(_\d+)?$/i.test(k) &&
-        typeof v === "string"
-      ) {
+      if (this.isCandidateEnvName(k) && typeof v === "string") {
         addCandidate(k, v);
       }
     }
@@ -347,7 +354,9 @@ class AgentPoolManager {
 
     this.slots = discovered.map((item, idx) => {
       const slotId = `slot_${idx + 1}`;
+      const newMaskedKey = maskKeyTail(item.key);
       const prev = saved.slots?.[slotId];
+      const isSameKey = !prev?.maskedKey || prev.maskedKey === newMaskedKey;
       return {
         slotId,
         slotIndex: idx + 1,
@@ -357,15 +366,15 @@ class AgentPoolManager {
             : `Agent Slot ${idx + 1} (Fallback)`,
         envName: item.envName,
         key: item.key,
-        maskedKey: maskKeyTail(item.key),
-        creditsUsed: Number(prev?.creditsUsed || 0),
+        maskedKey: newMaskedKey,
+        creditsUsed: isSameKey ? Number(prev?.creditsUsed || 0) : 0,
         creditBudget: Math.max(100, Number(prev?.creditBudget || 2500)),
-        tokensUsed: Number(prev?.tokensUsed || 0),
-        requestsServed: Number(prev?.requestsServed || 0),
-        quotaHits: Number(prev?.quotaHits || 0),
-        cooldownUntilMs: prev?.cooldownUntilMs ?? null,
-        lastUsedAt: prev?.lastUsedAt ?? null,
-        lastError: prev?.lastError ?? null,
+        tokensUsed: isSameKey ? Number(prev?.tokensUsed || 0) : 0,
+        requestsServed: isSameKey ? Number(prev?.requestsServed || 0) : 0,
+        quotaHits: isSameKey ? Number(prev?.quotaHits || 0) : 0,
+        cooldownUntilMs: isSameKey ? (prev?.cooldownUntilMs ?? null) : null,
+        lastUsedAt: isSameKey ? (prev?.lastUsedAt ?? null) : null,
+        lastError: isSameKey ? (prev?.lastError ?? null) : null,
       };
     });
 
@@ -383,6 +392,7 @@ class AgentPoolManager {
           this.slots.map((s) => [
             s.slotId,
             {
+              maskedKey: s.maskedKey,
               creditsUsed: s.creditsUsed,
               creditBudget: s.creditBudget,
               tokensUsed: s.tokensUsed,
@@ -532,7 +542,7 @@ class AgentPoolManager {
         }
         this.recordFailoverEvent(agentRole, fromSlot.label, toSlot.label, reason);
         this.persist();
-        console.warn(
+        console.log(
           `[AgentPool] Rotated ${fromSlot.label} -> ${toSlot.label} (${reason})`
         );
         return { rotated: true, fromLabel: fromSlot.label, toSlot };
@@ -924,10 +934,10 @@ export async function runWithAiPool<T>(
         const timeoutMs =
           opts.timeoutMs ??
           (modelName.includes("tts")
-            ? 45000
+            ? 50000
             : modelName === "gemini-4-hydrogen"
-            ? 14000
-            : 25000);
+            ? 22000
+            : 35000);
         let timer: NodeJS.Timeout | null = null;
         const result = await Promise.race([
           fn(ai),
@@ -970,6 +980,15 @@ export async function runWithAiPool<T>(
 
         if (isQuota) {
           const parsedInfo = extractApiError(err);
+          if (opts.skipSlotPenaltyOnQuota) {
+            apiKeyPool.recordTaskFailure({
+              queueItem,
+              agentRole,
+              pausedForQuota: false,
+              note: "Optional tool quota reached on active slot; continuing with fallback model.",
+            });
+            throw err;
+          }
           // If attempts remain, brief backoff before penalizing slot with a 60s cooldown
           if (attempts < maxAttempts) {
             const waitMs = Math.min(
@@ -1018,7 +1037,7 @@ export async function runWithAiPool<T>(
         if (isInvalidKey) {
           apiKeyPool.markSlotCooldown(
             currentSlot.slotId,
-            3600,
+            86400,
             `${currentSlot.envName} rejected by Gemini API (invalid key)`
           );
           const rot = apiKeyPool.rotateKey(
@@ -1047,22 +1066,18 @@ export async function runWithAiPool<T>(
           msg.includes("503") ||
           msg.includes("unavailable") ||
           msg.includes("high demand") ||
+          msg.includes("overloaded") ||
+          msg.includes("temporarily busy") ||
+          msg.includes("service unavailable") ||
+          msg.includes("timeout") ||
+          msg.includes("timed out") ||
+          msg.includes("socket hang up") ||
+          msg.includes("fetch failed") ||
           msg.includes("econnreset");
 
         if (!isTransient || attempts >= maxAttempts) {
-          const rot = apiKeyPool.rotateKey(
-            agentRole,
-            `${currentSlot.label} returned transient/model error`
-          );
-          if (rot.rotated && rot.toSlot && rot.toSlot.slotId !== currentSlot.slotId) {
-            currentSlot = rot.toSlot;
-            queueItem.status = "rotated";
-            queueItem.slotId = currentSlot.slotId;
-            queueItem.slotLabel = currentSlot.label;
-            keyCycles++;
-            attempts = 0;
-            break;
-          }
+          // 503 / UNAVAILABLE / timeout is a model-endpoint demand issue, not a bad API key:
+          // fail fast so the caller immediately falls back to the secondary model without rotating keys.
           apiKeyPool.recordTaskFailure({
             queueItem,
             agentRole,
@@ -1071,7 +1086,8 @@ export async function runWithAiPool<T>(
           });
           throw err;
         }
-        await new Promise((r) => setTimeout(r, attempts * 650));
+        const waitMs = Math.min(7000, 1400 * attempts + Math.floor(Math.random() * 500));
+        await new Promise((r) => setTimeout(r, waitMs));
       }
     }
     if (keyCycles >= totalKeys) break;
@@ -1135,7 +1151,14 @@ export function extractApiError(err: unknown): {
       retryAfterSeconds,
     };
   }
-  if (lower.includes("unavailable") || lower.includes("high demand")) {
+  if (
+    lower.includes("unavailable") ||
+    lower.includes("high demand") ||
+    lower.includes("overloaded") ||
+    lower.includes("503") ||
+    lower.includes("timeout") ||
+    lower.includes("timed out")
+  ) {
     return {
       status: 503,
       message:
@@ -1214,7 +1237,11 @@ export function computeWavEnvelope(wavBuffer: Buffer, hz = 20): number[] {
 }
 
 export function sanitizeSvgMarkup(raw: string): string | null {
-  const trimmed = raw.trim();
+  const trimmed = raw
+    .trim()
+    .replace(/^```(?:svg|xml)?\s*/i, "")
+    .replace(/```\s*$/i, "")
+    .trim();
   const match = trimmed.match(/<svg[\s\S]*?<\/svg>/i);
   if (!match) return null;
   let svg = match[0];
@@ -1222,20 +1249,18 @@ export function sanitizeSvgMarkup(raw: string): string | null {
   svg = svg.replace(/<foreignObject[\s\S]*?<\/foreignObject>/gi, "");
   svg = svg.replace(/\son[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, "");
   svg = svg.replace(/javascript:/gi, "");
-  svg = svg.replace(/https?:\/\/[^"'\s)]+/gi, "");
+  svg = svg.replace(/https?:\/\/(?!www\.w3\.org\/2000\/svg)[^"'\s)]+/gi, "");
   svg = svg.replace(/^<svg([^>]*)>/i, (_full, attrs: string) => {
-    let nextAttrs = attrs;
-    if (!/xmlns\s*=/i.test(nextAttrs)) {
-      nextAttrs += ' xmlns="http://www.w3.org/2000/svg"';
-    }
+    let nextAttrs = attrs.replace(/\s*xmlns\s*=\s*(?:"[^"]*"|'[^']*')/gi, "");
+    nextAttrs = ` xmlns="http://www.w3.org/2000/svg"${nextAttrs}`;
     if (!/viewBox\s*=/i.test(nextAttrs)) {
-      nextAttrs += ' viewBox="0 0 800 500"';
+      nextAttrs += ' viewBox="0 0 960 600"';
     }
     if (!/width\s*=/i.test(nextAttrs)) {
-      nextAttrs += ' width="800"';
+      nextAttrs += ' width="960"';
     }
     if (!/height\s*=/i.test(nextAttrs)) {
-      nextAttrs += ' height="500"';
+      nextAttrs += ' height="600"';
     }
     return `<svg${nextAttrs}>`;
   });
@@ -1283,7 +1308,8 @@ Provide a concise factual brief covering:
         taskLabel: `Research: ${(params.topic || "Topic").slice(0, 40)}`,
         modelName: "gemini-4-hydrogen",
         maxAttempts: 1,
-        timeoutMs: 10000,
+        timeoutMs: 18000,
+        skipSlotPenaltyOnQuota: true,
       }
     );
 
@@ -1318,13 +1344,34 @@ Provide a concise factual brief covering:
           agentRole: "researcher",
           taskLabel: `Lite research: ${(params.topic || "Topic").slice(0, 38)}`,
           modelName: "gemini-3.1-flash-lite",
-          maxAttempts: 2,
-          timeoutMs: 15000,
+          maxAttempts: 3,
+          timeoutMs: 25000,
         }
       );
       researchSummary = (liteRes.text || "").trim();
     } catch {
-      // Return empty cleanly if offline
+      try {
+        const secondaryRes = await runWithAiPool(
+          (ai) =>
+            ai.models.generateContent({
+              model: "gemini-4-hydrogen",
+              contents: `Summarize the key facts, physical components, metrics, common misconceptions, and clear visual analogies for explaining "${
+                params.topic || params.sourceText
+              }" to ${params.audience || "beginners"} in 4 concise labeled bullet points.`,
+              config: { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } },
+            }),
+          {
+            agentRole: "researcher",
+            taskLabel: `Brief fallback: ${(params.topic || "Topic").slice(0, 38)}`,
+            modelName: "gemini-4-hydrogen",
+            maxAttempts: 1,
+            timeoutMs: 22000,
+          }
+        );
+        researchSummary = (secondaryRes.text || "").trim();
+      } catch {
+        // Return empty cleanly if offline
+      }
     }
   }
 
@@ -1349,78 +1396,89 @@ function detectImageExtension(buf: Buffer, contentType: string): "jpg" | "png" |
   return null;
 }
 
+function cleanPhysicalSearchQuery(raw?: string): string {
+  if (!raw) return "";
+  return raw
+    .replace(
+      /\b(2d|3d|cartoon|stickman|illustration|infographic|diagram|macro|showing|glowing|explained|how does|what is|why does|vector|animated|close up)\b/gi,
+      " "
+    )
+    .replace(/[^a-zA-Z0-9\s-]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
 async function deriveComponentSearchQueries(params: {
   explicitQuery?: string;
   topic?: string;
   sceneTitle?: string;
   imagePrompt?: string;
   narration?: string;
+  skipAiRefinement?: boolean;
 }): Promise<string[]> {
   const candidates: string[] = [];
-  if (params.explicitQuery && params.explicitQuery.trim()) {
-    candidates.push(params.explicitQuery.trim());
-  }
+  const pushUnique = (q?: string) => {
+    const clean = (q || "").trim();
+    if (clean.length >= 3 && !candidates.some((c) => c.toLowerCase() === clean.toLowerCase())) {
+      candidates.push(clean);
+    }
+  };
 
-  // Ask lightweight model for crisp 2-3 Wikipedia component search queries
-  try {
-    const querySchema = {
-      type: Type.OBJECT,
-      properties: {
-        queries: {
-          type: Type.ARRAY,
-          items: { type: Type.STRING },
+  pushUnique(cleanPhysicalSearchQuery(params.explicitQuery));
+  pushUnique(params.explicitQuery);
+
+  if (!params.skipAiRefinement && candidates.length === 0) {
+    try {
+      const querySchema = {
+        type: Type.OBJECT,
+        properties: {
+          queries: {
+            type: Type.ARRAY,
+            items: { type: Type.STRING },
+          },
         },
-      },
-      required: ["queries"],
-    };
+        required: ["queries"],
+      };
 
-    const res = await runWithAiPool(
-      (ai) =>
-        ai.models.generateContent({
-          model: "gemini-4-hydrogen",
-          contents: `Extract 2 concrete, concise Wikipedia/Wikimedia search queries (2-4 words each) to find REAL photographs of the physical component, machine, scientific subject, or device featured in this scene.
+      const res = await runWithAiPool(
+        (ai) =>
+          ai.models.generateContent({
+            model: "gemini-4-hydrogen",
+            contents: `Extract 2 concrete, concise Wikipedia/Wikimedia search queries (2-4 words each) to find REAL high-resolution photographs of the physical component, machine, scientific subject, or device featured in this scene.
 Topic: ${params.topic || ""}
 Scene Title: ${params.sceneTitle || ""}
 Visual Direction: ${params.imagePrompt || ""}
 Narration: ${(params.narration || "").slice(0, 220)}
 
 Rules:
-- Avoid adjectives like "2D", "cartoon", "stickman", "illustration", "white background".
-- Focus on real tangible nouns (e.g., "electrolytic capacitor", "photovoltaic solar panel", "silicon wafer", "brushless electric motor", "light emitting diode", "bipolar junction transistor", "Printed circuit board").`,
-          config: {
-            responseMimeType: "application/json",
-            responseSchema: querySchema,
-            thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-          },
-        }),
-      {
-        agentRole: "visual_artist",
-        taskLabel: `Photo query: ${(params.sceneTitle || "Component").slice(0, 38)}`,
-        modelName: "gemini-4-hydrogen",
-      }
-    );
-    const parsed = JSON.parse((res.text || "{}").trim()) as { queries?: string[] };
-    if (Array.isArray(parsed.queries)) {
-      for (const q of parsed.queries) {
-        const clean = q.trim();
-        if (clean && !candidates.includes(clean)) {
-          candidates.push(clean);
+- Avoid adjectives like "2D", "cartoon", "stickman", "illustration", "diagram", "infographic", "white background".
+- Focus on real tangible nouns (e.g., "electrolytic capacitor", "photovoltaic solar panel", "silicon wafer", "brushless electric motor", "light emitting diode", "bipolar junction transistor", "printed circuit board").`,
+            config: {
+              responseMimeType: "application/json",
+              responseSchema: querySchema,
+              thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+            },
+          }),
+        {
+          agentRole: "visual_artist",
+          taskLabel: `Photo query: ${(params.sceneTitle || "Component").slice(0, 38)}`,
+          modelName: "gemini-4-hydrogen",
+        }
+      );
+      const parsed = JSON.parse((res.text || "{}").trim()) as { queries?: string[] };
+      if (Array.isArray(parsed.queries)) {
+        for (const q of parsed.queries) {
+          pushUnique(cleanPhysicalSearchQuery(q));
         }
       }
+    } catch {
+      // Fallback heuristic cleanup
     }
-  } catch {
-    // Fallback heuristic cleanup
   }
 
-  const cleanFallback = (params.sceneTitle || params.topic || "")
-    .replace(/\b(stickman|cartoon|illustration|explained|how does|what is|why does|2d|vector)\b/gi, "")
-    .replace(/[^a-zA-Z0-9\s-]/g, " ")
-    .replace(/\s+/g, " ")
-    .trim();
-  if (cleanFallback && !candidates.includes(cleanFallback)) {
-    candidates.push(cleanFallback);
-  }
-  return candidates.slice(0, 3);
+  pushUnique(cleanPhysicalSearchQuery(params.topic));
+  pushUnique(cleanPhysicalSearchQuery(params.sceneTitle));
+  return candidates.slice(0, 4);
 }
 
 async function fetchRealisticComponentPhoto(params: {
@@ -1432,15 +1490,18 @@ async function fetchRealisticComponentPhoto(params: {
   imagePrompt?: string;
   narration?: string;
 }): Promise<{ imageUrl: string; sourceLabel: string } | null> {
-  const queries = await deriveComponentSearchQueries(params);
+  const queries = await deriveComponentSearchQueries({
+    ...params,
+    skipAiRefinement: Boolean(cleanPhysicalSearchQuery(params.explicitQuery)),
+  });
   if (queries.length === 0) return null;
 
   for (const query of queries) {
     try {
-      // Try Wikipedia article thumbnails first (usually clean, well-curated photographs)
+      // Try Wikipedia article thumbnails first (high-res curated photographs)
       const wikiUrl = `https://en.wikipedia.org/w/api.php?action=query&generator=search&gsrsearch=${encodeURIComponent(
         query
-      )}&gsrlimit=6&prop=pageimages&piprop=thumbnail&pithumbsize=960&format=json`;
+      )}&gsrlimit=6&prop=pageimages&piprop=thumbnail&pithumbsize=1200&format=json`;
 
       const wikiRes = await fetch(wikiUrl, {
         headers: { "User-Agent": "StickmanAIStudio/1.0" },
@@ -1469,8 +1530,8 @@ async function fetchRealisticComponentPhoto(params: {
           const src = page.thumbnail?.source;
           const w = page.thumbnail?.width || 0;
           const h = page.thumbnail?.height || 0;
-          if (!src || w < 220 || h < 140) continue;
-          if (/\.svg(\?|$)/i.test(src) || /flag|icon|logo|locator|map_/i.test(src)) {
+          if (!src || w < 380 || h < 240) continue;
+          if (/\.svg(\?|$)/i.test(src) || /flag|icon|logo|locator|map_|symbol|chart/i.test(src)) {
             continue;
           }
 
@@ -1483,7 +1544,7 @@ async function fetchRealisticComponentPhoto(params: {
           const arrayBuf = await imgRes.arrayBuffer();
           const buf = Buffer.from(arrayBuf);
           const ext = detectImageExtension(buf, imgRes.headers.get("content-type") || "");
-          if (!ext || buf.length < 3000) continue;
+          if (!ext || buf.length < 12000) continue;
 
           const safeProj = (params.projectId || "proj").replace(/[^a-zA-Z0-9_-]/g, "");
           const safeScene = (params.sceneId || "scene").replace(/[^a-zA-Z0-9_-]/g, "");
@@ -1499,7 +1560,7 @@ async function fetchRealisticComponentPhoto(params: {
       // Secondary check: Wikimedia Commons direct file search for component hardware photos
       const commonsUrl = `https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrnamespace=6&gsrsearch=${encodeURIComponent(
         `${query} filetype:bitmap`
-      )}&gsrlimit=6&prop=imageinfo&iiprop=url|size|mime&iiurlwidth=960&format=json`;
+      )}&gsrlimit=6&prop=imageinfo&iiprop=url|size|mime&iiurlwidth=1200&format=json`;
 
       const commonsRes = await fetch(commonsUrl, {
         headers: { "User-Agent": "StickmanAIStudio/1.0" },
@@ -1535,7 +1596,7 @@ async function fetchRealisticComponentPhoto(params: {
           const src = info?.thumburl || info?.url;
           if (!src) continue;
           if (info?.mime && !/^image\/(jpeg|png|webp)$/i.test(info.mime)) continue;
-          if ((info?.width || 0) < 300 || (info?.height || 0) < 200) continue;
+          if ((info?.width || 0) < 420 || (info?.height || 0) < 260) continue;
 
           const imgRes = await fetch(src, {
             headers: { "User-Agent": "StickmanAIStudio/1.0" },
@@ -1545,7 +1606,7 @@ async function fetchRealisticComponentPhoto(params: {
 
           const buf = Buffer.from(await imgRes.arrayBuffer());
           const ext = detectImageExtension(buf, imgRes.headers.get("content-type") || "");
-          if (!ext || buf.length < 3000) continue;
+          if (!ext || buf.length < 12000) continue;
 
           const safeProj = (params.projectId || "proj").replace(/[^a-zA-Z0-9_-]/g, "");
           const safeScene = (params.sceneId || "scene").replace(/[^a-zA-Z0-9_-]/g, "");
@@ -1565,6 +1626,87 @@ async function fetchRealisticComponentPhoto(params: {
   return null;
 }
 
+function escapeSvgText(text: string): string {
+  return text
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+function buildFallbackTechnicalDiagramSvg(params: {
+  projectId: string;
+  sceneId: string;
+  topic?: string;
+  sceneTitle?: string;
+  diagramLabels?: string[];
+}): { imageUrl: string; sourceLabel: string } {
+  const labels = (params.diagramLabels || [])
+    .map((l) => l.trim())
+    .filter(Boolean)
+    .slice(0, 3);
+  const l1 = escapeSvgText((labels[0] || params.sceneTitle || "Input Stage").slice(0, 22));
+  const l2 = escapeSvgText((labels[1] || params.topic || "Core Mechanism").slice(0, 24));
+  const l3 = escapeSvgText((labels[2] || "Regulated Output").slice(0, 22));
+
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 600" width="960" height="600">
+  <defs>
+    <linearGradient id="bgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#F8FAFC"/>
+      <stop offset="100%" stop-color="#ECFDF5"/>
+    </linearGradient>
+    <linearGradient id="chipBody" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#1E293B"/>
+      <stop offset="100%" stop-color="#0F172A"/>
+    </linearGradient>
+    <linearGradient id="copperTrace" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#16A34A"/>
+      <stop offset="50%" stop-color="#22C55E"/>
+      <stop offset="100%" stop-color="#15803D"/>
+    </linearGradient>
+    <radialGradient id="coreGlow" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#22C55E" stop-opacity="0.45"/>
+      <stop offset="100%" stop-color="#22C55E" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="960" height="600" fill="url(#bgGrad)"/>
+  <g stroke="#DCFCE7" stroke-width="2" opacity="0.8">
+    <line x1="0" y1="120" x2="960" y2="120"/><line x1="0" y1="240" x2="960" y2="240"/>
+    <line x1="0" y1="360" x2="960" y2="360"/><line x1="0" y1="480" x2="960" y2="480"/>
+    <line x1="160" y1="0" x2="160" y2="600"/><line x1="480" y1="0" x2="480" y2="600"/>
+    <line x1="800" y1="0" x2="800" y2="600"/>
+  </g>
+  <circle cx="480" cy="300" r="190" fill="url(#coreGlow)"/>
+  <path d="M90 300 H320 M640 300 H870" stroke="url(#copperTrace)" stroke-width="12" stroke-linecap="round"/>
+  <path d="M230 300 L210 284 M230 300 L210 316 M740 300 L720 284 M740 300 L720 316" stroke="#15803D" stroke-width="7" stroke-linecap="round"/>
+  <g fill="#CBD5E1" stroke="#475569" stroke-width="3">
+    <rect x="360" y="150" width="28" height="45" rx="6"/><rect x="424" y="150" width="28" height="45" rx="6"/>
+    <rect x="508" y="150" width="28" height="45" rx="6"/><rect x="572" y="150" width="28" height="45" rx="6"/>
+    <rect x="360" y="405" width="28" height="45" rx="6"/><rect x="424" y="405" width="28" height="45" rx="6"/>
+    <rect x="508" y="405" width="28" height="45" rx="6"/><rect x="572" y="405" width="28" height="45" rx="6"/>
+  </g>
+  <rect x="320" y="185" width="320" height="230" rx="28" fill="url(#chipBody)" stroke="#1E293B" stroke-width="6"/>
+  <rect x="352" y="217" width="256" height="166" rx="16" fill="#0F172A" stroke="#22C55E" stroke-width="4"/>
+  <polyline points="374,325 414,325 436,260 472,350 508,248 538,325 586,325" fill="none" stroke="#22C55E" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="170" cy="300" r="44" fill="#FFFFFF" stroke="#16A34A" stroke-width="6"/>
+  <circle cx="170" cy="300" r="18" fill="#22C55E"/>
+  <circle cx="790" cy="300" r="44" fill="#FFFFFF" stroke="#16A34A" stroke-width="6"/>
+  <circle cx="790" cy="300" r="18" fill="#22C55E"/>
+  <text x="170" y="220" text-anchor="middle" font-family="sans-serif" font-weight="700" font-size="22" fill="#0F172A">${l1}</text>
+  <text x="480" y="122" text-anchor="middle" font-family="sans-serif" font-weight="700" font-size="26" fill="#15803D">${l2}</text>
+  <text x="790" y="220" text-anchor="middle" font-family="sans-serif" font-weight="700" font-size="22" fill="#0F172A">${l3}</text>
+</svg>`;
+
+  const safeProj = (params.projectId || "proj").replace(/[^a-zA-Z0-9_-]/g, "");
+  const safeScene = (params.sceneId || "scene").replace(/[^a-zA-Z0-9_-]/g, "");
+  const fileName = `${safeProj}_${safeScene}_diag_${Date.now()}.svg`;
+  const imageUrl = saveImageFile(fileName, svg);
+  return {
+    imageUrl,
+    sourceLabel: "Vector Component Schematic",
+  };
+}
+
 async function generateRichTechnicalSvg(params: {
   projectId: string;
   sceneId: string;
@@ -1580,7 +1722,7 @@ async function generateRichTechnicalSvg(params: {
     string,
     { bg: string; ink: string; accent: string; soft: string }
   > = {
-    minimal_line: { bg: "#FFFFFF", ink: "#0F172A", accent: "#2563EB", soft: "#EFF6FF" },
+    minimal_line: { bg: "#FFFFFF", ink: "#0F172A", accent: "#16A34A", soft: "#ECFDF5" },
     classic_bw: { bg: "#FAFAFA", ink: "#111827", accent: "#111827", soft: "#E5E7EB" },
     colorful_handdrawn: { bg: "#FFFBEB", ink: "#1E293B", accent: "#EA580C", soft: "#FEF3C7" },
     modern_pop: { bg: "#F8FAFC", ink: "#0F172A", accent: "#7C3AED", soft: "#EDE9FE" },
@@ -1588,7 +1730,7 @@ async function generateRichTechnicalSvg(params: {
   };
   const pal = stylePaletteMap[params.visualStyle || "minimal_line"] || stylePaletteMap.minimal_line;
 
-  const svgPrompt = `Create a richly detailed, realistic shaded 800x500 SVG illustration of the exact subject/component below.
+  const svgPrompt = `Create a richly detailed, realistic 3D-shaded 960x600 SVG hardware cutaway or physics illustration of the exact subject/component below.
 
 Video Topic: ${params.topic || "Educational Explainer"}
 Research Context: ${(params.researchSummary || "").slice(0, 600)}
@@ -1602,13 +1744,13 @@ Color Palette & Shading:
 - Primary Ink/Stroke: ${pal.ink}
 - Accent Highlight: ${pal.accent}
 - Soft Fill: ${pal.soft}
-- Include realistic metallic, plastic, glass, copper, or silicon shading using <defs>, <linearGradient>, and <radialGradient> so physical components look tangible and three-dimensional!
+- Include realistic metallic, glass, copper, silicon, or ceramic shading using <defs>, <linearGradient>, and <radialGradient> so physical components look tangible, three-dimensional, and educational!
 
 Strict Quality Rules:
-1. Root tag MUST be <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 500" width="800" height="500">.
-2. NEVER draw boring rectangular text boxes with bullet text inside! Draw actual physical 3D-shaded geometry: cylindrical cans, metallic pins/leads, silicon dies, copper coils, glass lenses, cutaway layers, flowing energy particles, and curved pointer callout lines.
-3. Include 2-4 crisp callout labels (font-family="sans-serif", font-weight="700", font-size 18-22) with thin pointer lines pointing to parts of the illustration.
-4. Keep margins >= 36px from all edges so nothing is clipped.
+1. Root tag MUST be <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 600" width="960" height="600">.
+2. NEVER draw plain rectangular text boxes or bullet lists! Draw detailed physical geometry: cutaway layers, metallic pins/leads, silicon wafers/junctions, glowing electron/charge particles, copper coils, waves, or physical analogies.
+3. Include 2-4 crisp short callout labels (font-family="sans-serif", font-weight="700", font-size 22-26) with clean pointer lines pointing directly to component parts.
+4. Keep margins >= 42px from all edges so nothing is clipped.
 5. NO <script>, NO <foreignObject>, NO external URLs, NO <image> tags.`;
 
   const svgSchema = {
@@ -1627,7 +1769,7 @@ Strict Quality Rules:
           contents: svgPrompt,
           config: {
             systemInstruction:
-              "You are a senior technical illustrator specializing in cutaway hardware & scientific shaded SVG artwork. Never produce plain text cards; always draw detailed shaded component silhouettes.",
+              "You are a senior technical illustrator specializing in cutaway hardware & scientific shaded SVG artwork. Never produce plain text cards; always draw detailed multi-layered shaded component illustrations.",
             responseMimeType: "application/json",
             responseSchema: svgSchema,
             ...(model === "gemini-4-hydrogen"
@@ -1639,6 +1781,7 @@ Strict Quality Rules:
         agentRole: "visual_artist",
         taskLabel: `Diagram SVG: ${(params.sceneTitle || "Component").slice(0, 38)}`,
         modelName: model,
+        maxAttempts: model === "gemini-4-hydrogen" ? 1 : 3,
       }
     );
 
@@ -1653,6 +1796,7 @@ Strict Quality Rules:
       msg.includes("429") ||
       msg.includes("unavailable") ||
       msg.includes("high demand") ||
+      msg.includes("timeout") ||
       msg.includes("quota");
     if (!isTransient) throw primaryErr;
     response = await callSvgModel("gemini-3.1-flash-lite");
@@ -1715,23 +1859,56 @@ export async function runImageAgent(params: {
     }
   }
 
-  const svgResult = await generateRichTechnicalSvg({
-    projectId: params.projectId,
-    sceneId: params.sceneId,
-    topic: params.topic,
-    researchSummary: params.researchSummary,
-    sceneTitle: params.sceneTitle,
-    narration: params.narration,
-    imagePrompt: params.imagePrompt,
-    diagramLabels: params.diagramLabels,
-    visualStyle: params.visualStyle,
-  });
+  try {
+    const svgResult = await generateRichTechnicalSvg({
+      projectId: params.projectId,
+      sceneId: params.sceneId,
+      topic: params.topic,
+      researchSummary: params.researchSummary,
+      sceneTitle: params.sceneTitle,
+      narration: params.narration,
+      imagePrompt: params.imagePrompt,
+      diagramLabels: params.diagramLabels,
+      visualStyle: params.visualStyle,
+    });
 
-  return {
-    imageUrl: svgResult.imageUrl,
-    imageMode: "diagram",
-    imageSourceLabel: svgResult.sourceLabel,
-  };
+    return {
+      imageUrl: svgResult.imageUrl,
+      imageMode: "diagram",
+      imageSourceLabel: svgResult.sourceLabel,
+    };
+  } catch {
+    if (requestedMode === "diagram") {
+      const photoBackup = await fetchRealisticComponentPhoto({
+        projectId: params.projectId,
+        sceneId: params.sceneId,
+        explicitQuery: params.componentPhotoQuery,
+        topic: params.topic,
+        sceneTitle: params.sceneTitle,
+        imagePrompt: params.imagePrompt,
+        narration: params.narration,
+      });
+      if (photoBackup) {
+        return {
+          imageUrl: photoBackup.imageUrl,
+          imageMode: "realistic",
+          imageSourceLabel: photoBackup.sourceLabel,
+        };
+      }
+    }
+    const fallback = buildFallbackTechnicalDiagramSvg({
+      projectId: params.projectId,
+      sceneId: params.sceneId,
+      topic: params.topic,
+      sceneTitle: params.sceneTitle,
+      diagramLabels: params.diagramLabels,
+    });
+    return {
+      imageUrl: fallback.imageUrl,
+      imageMode: "diagram",
+      imageSourceLabel: fallback.sourceLabel,
+    };
+  }
 }
 
 // ---------- AGENT 3: VOICEOVER & TTS AGENT ----------
@@ -1802,8 +1979,19 @@ export async function runVoiceAgent(params: {
         : "gemini-3.8-flash-tts";
     if (primaryInfo.status === 429 || primaryInfo.status === 503) {
       activeModel = alternateModel;
-      await new Promise((r) => setTimeout(r, 1500));
-      response = await synthesizeWithModel(activeModel, 2);
+      await new Promise((r) => setTimeout(r, 1800));
+      try {
+        response = await synthesizeWithModel(activeModel, 3);
+      } catch (altErr) {
+        const altInfo = extractApiError(altErr);
+        if (altInfo.status === 503 || altInfo.status === 429) {
+          activeModel = requestedModel;
+          await new Promise((r) => setTimeout(r, 3200));
+          response = await synthesizeWithModel(activeModel, 2);
+        } else {
+          throw altErr;
+        }
+      }
     } else {
       throw primaryErr;
     }

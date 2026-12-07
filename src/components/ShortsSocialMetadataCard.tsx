@@ -4,6 +4,7 @@ import {
   Download,
   FileVideo,
   Hash,
+  MessageSquareText,
   Share2,
   Sparkles,
 } from "lucide-react";
@@ -13,6 +14,7 @@ import { downloadVideoOrAsset } from "../utils/download";
 import {
   copyToClipboard,
   generateVideoSocialMetadata,
+  type FirstCommentOption,
 } from "../utils/shortsSocialMetadata";
 import { formatBytes } from "./ShortsDetailPanel";
 import { StudioButton } from "./ui/StudioPrimitives";
@@ -32,6 +34,12 @@ export function ShortsSocialMetadataCard({
 }: ShortsSocialMetadataCardProps) {
   const metadata = useMemo(() => generateVideoSocialMetadata(job), [job]);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [selectedCommentId, setSelectedCommentId] =
+    useState<FirstCommentOption["id"]>("question");
+
+  const activeFirstComment =
+    metadata.firstComments.find((c) => c.id === selectedCommentId) ||
+    metadata.firstComments[0];
 
   const handleCopy = async (key: string, text: string) => {
     const ok = await copyToClipboard(text);
@@ -62,7 +70,7 @@ export function ShortsSocialMetadataCard({
               Publishing Info &amp; Hashtags
             </h3>
             <p className="text-[11px] text-[#6e737d] mt-0.5">
-              Copy-ready title, description, and hashtags for YouTube Shorts, TikTok &amp; Reels.
+              Copy-ready title, description, first comments, and hashtags for YouTube Shorts, TikTok &amp; Reels.
             </p>
           </div>
         </div>
@@ -161,6 +169,70 @@ export function ShortsSocialMetadataCard({
           {metadata.description}
         </div>
       </div>
+
+      {/* First Comment Block (Pin After Publishing) */}
+      {activeFirstComment && (
+        <div className="p-3 sm:p-4 space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 text-[11px] font-semibold text-[#6e737d] uppercase tracking-wider">
+              <MessageSquareText className="w-3.5 h-3.5 text-[#15803d]" aria-hidden="true" />
+              <span>First Comment (Pin After Publishing)</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => handleCopy("comment", activeFirstComment.text)}
+              className={`min-h-[28px] px-2 py-0.5 text-xs font-medium rounded border transition-colors inline-flex items-center gap-1 cursor-pointer ${
+                copiedKey === "comment"
+                  ? "bg-[#ecfdf5] border-[#a7f3d0] text-[#15803d]"
+                  : "bg-white border-[#e3e4df] hover:bg-[#f1f2ef] text-[#4a4e57]"
+              }`}
+              aria-label="Copy First Comment"
+            >
+              {copiedKey === "comment" ? (
+                <>
+                  <Check className="w-3 h-3" aria-hidden="true" />
+                  <span>Copied</span>
+                </>
+              ) : (
+                <>
+                  <Copy className="w-3 h-3" aria-hidden="true" />
+                  <span>Copy Comment</span>
+                </>
+              )}
+            </button>
+          </div>
+
+          <div
+            role="tablist"
+            aria-label="First comment styles"
+            className="grid grid-cols-3 gap-1 p-1 bg-[#f1f2ef] rounded-lg border border-[#e3e4df]"
+          >
+            {metadata.firstComments.map((opt) => {
+              const active = opt.id === activeFirstComment.id;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  onClick={() => setSelectedCommentId(opt.id)}
+                  className={`min-h-[30px] px-2 py-1 text-[11px] font-semibold rounded-md transition-colors cursor-pointer truncate ${
+                    active
+                      ? "bg-white text-[#121316] shadow-xs"
+                      : "text-[#6e737d] hover:text-[#121316]"
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="p-2.5 rounded-lg bg-[#fafaf8] border border-[#e3e4df] text-xs text-[#33363d] select-all whitespace-pre-line leading-relaxed font-sans">
+            {activeFirstComment.text}
+          </div>
+        </div>
+      )}
 
       {/* Hashtags Strip */}
       <div className="p-3 sm:p-4 space-y-2">

@@ -1,11 +1,15 @@
 import {
   Activity,
   Clapperboard,
+  Cloud,
   FolderKanban,
+  LogIn,
+  LogOut,
   Plus,
   SlidersHorizontal,
   UserRound,
 } from "lucide-react";
+import { useFirebaseAuth } from "../contexts/FirebaseContext";
 import type { AppSection } from "../types/studio";
 
 interface TopNavProps {
@@ -32,10 +36,12 @@ export function TopNav({
   onSelectSection,
   onNewProject,
 }: TopNavProps) {
+  const { user, authReady, authBusy, signIn, signOut } = useFirebaseAuth();
+
   return (
     <>
       <header className="sticky top-0 z-30 bg-white/95 backdrop-blur-sm border-b border-[#e3e4df]">
-        <div className="max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8 h-[52px] md:h-14 flex items-center justify-between gap-4 md:gap-8">
+        <div className="max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8 h-[52px] md:h-14 flex items-center justify-between gap-3 md:gap-6">
           <button
             type="button"
             onClick={() => onSelectSection("shorts")}
@@ -73,14 +79,45 @@ export function TopNav({
             })}
           </nav>
 
-          <div className="shrink-0">
+          <div className="flex items-center gap-2 shrink-0">
+            {authReady &&
+              (user ? (
+                <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-[#e3e4df] bg-[#fafaf8] text-xs text-[#121316]">
+                  <Cloud className="w-3.5 h-3.5 text-[#15803d] shrink-0" aria-hidden="true" />
+                  <span className="hidden sm:inline max-w-[120px] truncate font-medium">
+                    {user.displayName || user.email || "Synced"}
+                  </span>
+                  <button
+                    type="button"
+                    disabled={authBusy}
+                    onClick={() => signOut()}
+                    title={`Signed in as ${user.email || "Google user"} — Sign out`}
+                    aria-label="Sign out"
+                    className="p-1 text-[#6e737d] hover:text-[#121316] cursor-pointer"
+                  >
+                    <LogOut className="w-3.5 h-3.5" aria-hidden="true" />
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  disabled={authBusy}
+                  onClick={() => signIn()}
+                  className="min-h-[36px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#121316] bg-[#f1f2ef] hover:bg-[#e3e4df] border border-[#e3e4df] rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <LogIn className="w-3.5 h-3.5 text-[#15803d]" aria-hidden="true" />
+                  <span>{authBusy ? "Signing in..." : "Save to Cloud"}</span>
+                </button>
+              ))}
+
             <button
               type="button"
               onClick={onNewProject}
               className="min-h-[38px] inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs sm:text-sm font-semibold text-white bg-[#121316] hover:bg-[#26282e] rounded-lg transition-colors duration-150 whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#15803d] focus-visible:ring-offset-2"
             >
               <Plus className="w-4 h-4 shrink-0" aria-hidden="true" />
-              <span>New Video</span>
+              <span className="hidden sm:inline">New Video</span>
+              <span className="sm:hidden">New</span>
             </button>
           </div>
         </div>

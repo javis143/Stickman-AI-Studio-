@@ -1,0 +1,373 @@
+import type { User } from "firebase/auth";
+import {
+  collection,
+  doc,
+  getDoc,
+  getDocs,
+  limit,
+  query,
+  serverTimestamp,
+  setDoc,
+  updateDoc,
+  where,
+} from "firebase/firestore";
+import { OperationType, db, handleFirestoreError } from "../lib/firebase";
+import type {
+  ShortsQaCheck,
+  ShortsScenePlan,
+  ShortsScheduleConfig,
+  ShortsVideoJob,
+} from "../types/studio";
+
+export interface SavedFirestoreShortDoc {
+  ownerId: string;
+  videoNumber: number;
+  day: number;
+  slotOfDay: 1 | 2;
+  topic: string;
+  description: string;
+  fileSlug: string;
+  outputFilename: string;
+  status: "script_generated" | "scenes_generated" | "failed" | "ready_to_download" | "approved";
+  attempts: number;
+  lastError: string | null;
+  scriptTitle: string | null;
+  hookSummary: string | null;
+  researchSummary: string | null;
+  scenes: ShortsScenePlan[];
+  durationSec: number | null;
+  width: number | null;
+  height: number | null;
+  fps: number | null;
+  videoCodec: string | null;
+  audioCodec: string | null;
+  fileSizeBytes: number | null;
+  qaPassed: boolean;
+  qaChecks: ShortsQaCheck[];
+  completedAt: string | null;
+  approvedAt: string | null;
+}
+
+export interface SavedFirestoreScheduleDoc {
+  ownerId: string;
+  enabled: boolean;
+  paused: boolean;
+  prototypeApproved: boolean;
+  characterApproved: boolean;
+  timezone: string;
+  slot1Time: string;
+  slot2Time: string;
+  lastRunSlotKey: string | null;
+}
+
+function shortDocId(videoNumber: number): string {
+  return `v_${String(videoNumber).padStart(2, "0")}`;
+}
+
+function clampStr(val: string | null | undefined, maxLen: number): string | null {
+  if (val === null || val === undefined) return null;
+  const s = String(val);
+  return s.length > maxLen ? s.slice(0, maxLen) : s;
+}
+
+function sanitizeScenesForFirestore(scenes: ShortsScenePlan[]): ShortsScenePlan[] {
+  return (Array.isArray(scenes) ? scenes : []).slice(0, 8).map((sc, idx) => ({
+    id: String(sc.id || `sc_${idx + 1}`).slice(0, 64),
+    order: typeof sc.order === "number" ? sc.order : idx + 1,
+    title: String(sc.title || `Scene ${idx + 1}`).slice(0, 160),
+    narration: String(sc.narration || "").slice(0, 600),
+    durationSec: typeof sc.durationSec === "number" ? sc.durationSec : 6,
+    startSec: typeof sc.startSec === "number" ? sc.startSec : idx * 6,
+    endSec: typeof sc.endSec === "number" ? sc.endSec : (idx + 1) * 6,
+    visualType: String(sc.visualType || "diagram_flow").slice(0, 64),
+    characterAction: String(sc.characterAction || "explaining").slice(0, 64),
+    characterEmotion: String(sc.characterEmotion || "happy").slice(0, 64),
+    cameraMotion: String(sc.cameraMotion || "static").slice(0, 64),
+    transition: String(sc.transition || "fade").slice(0, 32),
+    sfx: String(sc.sfx || "none").slice(0, 32),
+    headline: String(sc.headline || sc.title || "").slice(0, 200),
+    diagramLabels: (Array.isArray(sc.diagramLabels) ? sc.diagramLabels : [])
+      .slice(0, 6)
+      .map((l) => String(l).slice(0, 80)),
+    visualMetaphor: String(sc.visualMetaphor || "").slice(0, 300),
+    visualInstructions: String(sc.visualInstructions || "").slice(0, 500),
+    ...(sc.componentPhotoQuery
+      ? { componentPhotoQuery: String(sc.componentPhotoQuery).slice(0, 120) }
+      : {}),
+    ...(typeof sc.audioDurationSec === "number"
+      ? { audioDurationSec: sc.audioDurationSec }
+      : {}),
+  }));
+}
+
+function sanitizeQaForFirestore(qaChecks: ShortsQaCheck[]): ShortsQaCheck[] {
+  return (Array.isArray(qaChecks) ? qaChecks : []).slice(0, 15).map((q, idx) => ({
+    id: String(q.id || `qa_${idx + 1}`).slice(0, 64),
+    label: String(q.label || "Check").slice(0, 160),
+    passed: Boolean(q.passed),
+    detail: String(q.detail || "").slice(0, 240),
+  }));
+}
+
+export function isPersistableStatus(
+  status: ShortsVideoJob["status"]
+): status is SavedFirestoreShortDoc["status"] {
+  return (
+    status === "script_generated" ||
+    status === "scenes_generated" ||
+    status === "failed" ||
+    status === "ready_to_download" ||
+    status === "approved"
+  );
+}
+
+export async function ensureUserAccountDocs(user: User): Promise<void> {
+  const userPath = `users/${user.uid}`;
+  const userRef = doc(db, "users", user.uid);
+
+  let userSnap;
+  try {
+    userSnap = await getDoc(userRef);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, userPath);
+  }
+
+  if (!userSnap.exists()) {
+    try {
+      await setDoc(userRef, {
+        uid: user.uid,
+        displayName: (user.displayName || "JAVI Creator").slice(0, 120),
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.CREATE, userPath);
+    }
+  }
+
+  if (user.email) {
+    const profilePath = `users/${user.uid}/private/profile`;
+    const profileRef = doc(db, "users", user.uid, "private", "profile");
+    let profileSnap;
+    try {
+      profileSnap = await getDoc(profileRef);
+    } catch (error) {
+      handleFirestoreError(error, OperationType.GET, profilePath);
+    }
+
+    if (!profileSnap.exists()) {
+      try {
+        await setDoc(profileRef, {
+          ownerId: user.uid,
+          email: user.email.slice(0, 254),
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      } catch (error) {
+        handleFirestoreError(error, OperationType.CREATE, profilePath);
+      }
+    }
+  }
+}
+
+export async function loadUserShortsLibrary(uid: string): Promise<{
+  shorts: SavedFirestoreShortDoc[];
+  schedule: SavedFirestoreScheduleDoc | null;
+}> {
+  const shortsPath = `users/${uid}/shorts`;
+  const configPath = `users/${uid}/shortsConfig/settings`;
+
+  let shorts: SavedFirestoreShortDoc[] = [];
+  try {
+    const q = query(
+      collection(db, "users", uid, "shorts"),
+      where("ownerId", "==", uid),
+      limit(60)
+    );
+    const snap = await getDocs(q);
+    shorts = snap.docs.map((d) => d.data() as SavedFirestoreShortDoc);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, shortsPath);
+  }
+
+  let schedule: SavedFirestoreScheduleDoc | null = null;
+  try {
+    const cfgSnap = await getDoc(doc(db, "users", uid, "shortsConfig", "settings"));
+    if (cfgSnap.exists()) {
+      schedule = cfgSnap.data() as SavedFirestoreScheduleDoc;
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, configPath);
+  }
+
+  return { shorts, schedule };
+}
+
+export async function saveShortToFirestore(
+  user: User,
+  job: ShortsVideoJob
+): Promise<void> {
+  if (!isPersistableStatus(job.status)) return;
+
+  await ensureUserAccountDocs(user);
+
+  const docId = shortDocId(job.videoNumber);
+  const docPath = `users/${user.uid}/shorts/${docId}`;
+  const docRef = doc(db, "users", user.uid, "shorts", docId);
+
+  let existingSnap;
+  try {
+    existingSnap = await getDoc(docRef);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, docPath);
+  }
+
+  const sanitizedScenes = sanitizeScenesForFirestore(job.scenes);
+  const sanitizedQa = sanitizeQaForFirestore(job.qaChecks);
+
+  if (existingSnap.exists()) {
+    const existingData = existingSnap.data() as SavedFirestoreShortDoc;
+    // Respect terminal approved lock in Firestore
+    if (existingData.status === "approved") {
+      return;
+    }
+
+    if (existingData.status === "ready_to_download" && job.status === "approved") {
+      try {
+        await updateDoc(docRef, {
+          status: "approved",
+          approvedAt: clampStr(job.approvedAt || new Date().toISOString(), 40),
+          updatedAt: serverTimestamp(),
+        });
+      } catch (error) {
+        handleFirestoreError(error, OperationType.UPDATE, docPath);
+      }
+      return;
+    }
+
+    try {
+      await updateDoc(docRef, {
+        status: job.status,
+        attempts: Math.max(0, Math.min(500, Math.round(job.attempts || 0))),
+        lastError: clampStr(job.lastError, 500),
+        scriptTitle: clampStr(job.scriptTitle, 200),
+        hookSummary: clampStr(job.hookSummary, 600),
+        researchSummary: clampStr(job.researchSummary, 4000),
+        scenes: sanitizedScenes,
+        durationSec: typeof job.durationSec === "number" ? job.durationSec : null,
+        width: typeof job.width === "number" ? Math.round(job.width) : null,
+        height: typeof job.height === "number" ? Math.round(job.height) : null,
+        fps: typeof job.fps === "number" ? Math.round(job.fps) : null,
+        videoCodec: clampStr(job.videoCodec, 32),
+        audioCodec: clampStr(job.audioCodec, 32),
+        fileSizeBytes:
+          typeof job.fileSizeBytes === "number"
+            ? Math.round(job.fileSizeBytes)
+            : null,
+        qaPassed: Boolean(job.qaPassed),
+        qaChecks: sanitizedQa,
+        completedAt: clampStr(job.completedAt, 40),
+        updatedAt: serverTimestamp(),
+      });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, docPath);
+    }
+    return;
+  }
+
+  try {
+    await setDoc(docRef, {
+      ownerId: user.uid,
+      videoNumber: job.videoNumber,
+      day: job.day,
+      slotOfDay: job.slotOfDay,
+      topic: job.topic.slice(0, 200),
+      description: job.description.slice(0, 600),
+      fileSlug: job.fileSlug.slice(0, 120),
+      outputFilename: job.outputFilename.slice(0, 140),
+      status: job.status,
+      attempts: Math.max(0, Math.min(500, Math.round(job.attempts || 0))),
+      lastError: clampStr(job.lastError, 500),
+      scriptTitle: clampStr(job.scriptTitle, 200),
+      hookSummary: clampStr(job.hookSummary, 600),
+      researchSummary: clampStr(job.researchSummary, 4000),
+      scenes: sanitizedScenes,
+      durationSec: typeof job.durationSec === "number" ? job.durationSec : null,
+      width: typeof job.width === "number" ? Math.round(job.width) : null,
+      height: typeof job.height === "number" ? Math.round(job.height) : null,
+      fps: typeof job.fps === "number" ? Math.round(job.fps) : null,
+      videoCodec: clampStr(job.videoCodec, 32),
+      audioCodec: clampStr(job.audioCodec, 32),
+      fileSizeBytes:
+        typeof job.fileSizeBytes === "number"
+          ? Math.round(job.fileSizeBytes)
+          : null,
+      qaPassed: Boolean(job.qaPassed),
+      qaChecks: sanitizedQa,
+      completedAt: clampStr(job.completedAt, 40),
+      approvedAt: clampStr(job.approvedAt, 40),
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, docPath);
+  }
+}
+
+export async function saveScheduleConfigToFirestore(
+  user: User,
+  schedule: ShortsScheduleConfig
+): Promise<void> {
+  await ensureUserAccountDocs(user);
+
+  const docPath = `users/${user.uid}/shortsConfig/settings`;
+  const docRef = doc(db, "users", user.uid, "shortsConfig", "settings");
+
+  let existingSnap;
+  try {
+    existingSnap = await getDoc(docRef);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, docPath);
+  }
+
+  const hhmm = /^([01]\d|2[0-3]):[0-5]\d$/;
+  const slot1Time = hhmm.test(schedule.slot1Time) ? schedule.slot1Time : "10:00";
+  const slot2Time = hhmm.test(schedule.slot2Time) ? schedule.slot2Time : "18:00";
+
+  if (existingSnap.exists()) {
+    try {
+      await updateDoc(docRef, {
+        enabled: Boolean(schedule.enabled),
+        paused: Boolean(schedule.paused),
+        prototypeApproved: Boolean(schedule.prototypeApproved),
+        characterApproved: Boolean(schedule.characterApproved),
+        timezone: (schedule.timezone || "Africa/Douala").slice(0, 64),
+        slot1Time,
+        slot2Time,
+        lastRunSlotKey: clampStr(schedule.lastRunSlotKey, 64),
+        updatedAt: serverTimestamp(),
+      });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, docPath);
+    }
+    return;
+  }
+
+  try {
+    await setDoc(docRef, {
+      ownerId: user.uid,
+      enabled: Boolean(schedule.enabled),
+      paused: Boolean(schedule.paused),
+      prototypeApproved: Boolean(schedule.prototypeApproved),
+      characterApproved: Boolean(schedule.characterApproved),
+      timezone: (schedule.timezone || "Africa/Douala").slice(0, 64),
+      slot1Time,
+      slot2Time,
+      lastRunSlotKey: clampStr(schedule.lastRunSlotKey, 64),
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, docPath);
+  }
+}

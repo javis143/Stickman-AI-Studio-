@@ -416,6 +416,183 @@ async function createApp() {
     }
   });
 
+  app.post("/api/shorts/sync-saved", (req, res) => {
+    try {
+      const body = (req.body || {}) as {
+        shorts?: Array<Record<string, unknown>>;
+        schedule?: Record<string, unknown>;
+        vaultSummaries?: Array<{
+          videoNumber?: unknown;
+          fileSizeBytes?: unknown;
+          durationSec?: unknown;
+          width?: unknown;
+          height?: unknown;
+          savedAt?: unknown;
+        }>;
+      };
+
+      const state = loadShortsState();
+      let changed = false;
+
+      if (body.schedule && typeof body.schedule === "object") {
+        const sc = body.schedule;
+        if (typeof sc.prototypeApproved === "boolean" && sc.prototypeApproved) {
+          state.schedule.prototypeApproved = true;
+          changed = true;
+        }
+        if (typeof sc.enabled === "boolean") {
+          state.schedule.enabled = state.schedule.prototypeApproved
+            ? sc.enabled
+            : false;
+          changed = true;
+        }
+        if (typeof sc.paused === "boolean") {
+          state.schedule.paused = sc.paused;
+          changed = true;
+        }
+        if (typeof sc.timezone === "string" && sc.timezone.trim()) {
+          try {
+            new Intl.DateTimeFormat("en-GB", { timeZone: sc.timezone.trim() }).format(
+              new Date()
+            );
+            state.schedule.timezone = sc.timezone.trim();
+            changed = true;
+          } catch {
+            // ignore unsupported timezone
+          }
+        }
+        const hhmm = /^([01]\d|2[0-3]):[0-5]\d$/;
+        if (typeof sc.slot1Time === "string" && hhmm.test(sc.slot1Time.trim())) {
+          state.schedule.slot1Time = sc.slot1Time.trim();
+          changed = true;
+        }
+        if (typeof sc.slot2Time === "string" && hhmm.test(sc.slot2Time.trim())) {
+          state.schedule.slot2Time = sc.slot2Time.trim();
+          changed = true;
+        }
+        if (
+          typeof sc.lastRunSlotKey === "string" &&
+          sc.lastRunSlotKey.length <= 64 &&
+          !state.schedule.lastRunSlotKey
+        ) {
+          state.schedule.lastRunSlotKey = sc.lastRunSlotKey;
+          changed = true;
+        }
+      }
+
+      const incomingShorts = Array.isArray(body.shorts) ? body.shorts : [];
+      for (const raw of incomingShorts) {
+        const num = Number(raw?.videoNumber);
+        if (!Number.isInteger(num) || num < 1 || num > 60) continue;
+        const job = state.jobs.find((j) => j.videoNumber === num);
+        if (!job) continue;
+
+        const incomingStatus = String(raw.status || "");
+        const allowedStatuses = new Set([
+          "script_generated",
+          "scenes_generated",
+          "failed",
+          "ready_to_download",
+          "approved",
+        ]);
+        if (!allowedStatuses.has(incomingStatus)) continue;
+
+        // Never overwrite an active job or downgrade an already completed/approved server job
+        if (getActiveShortsJobNumber() === num) continue;
+        const localCompleted =
+          job.status === "ready_to_download" || job.status === "approved";
+        const incomingCompleted =
+          incomingStatus === "ready_to_download" || incomingStatus === "approved";
+
+        if (job.status === "approved") continue;
+        if (localCompleted && !incomingCompleted) continue;
+
+        // Upgrade or restore from saved cloud record
+        if (
+          !localCompleted ||
+          (job.status === "ready_to_download" && incomingStatus === "approved")
+        ) {
+          job.status = incomingStatus as typeof job.status;
+          job.attempts =
+            typeof raw.attempts === "number"
+              ? Math.max(job.attempts, raw.attempts)
+              : Math.max(job.attempts, 1);
+          job.lastError =
+            typeof raw.lastError === "string" && !incomingCompleted
+              ? raw.lastError
+              : null;
+          if (typeof raw.scriptTitle === "string") job.scriptTitle = raw.scriptTitle;
+          if (typeof raw.hookSummary === "string") job.hookSummary = raw.hookSummary;
+          if (typeof raw.researchSummary === "string") {
+            job.researchSummary = raw.researchSummary;
+          }
+          if (Array.isArray(raw.scenes) && raw.scenes.length > 0 && job.scenes.length === 0) {
+            job.scenes = raw.scenes as typeof job.scenes;
+          }
+          if (typeof raw.durationSec === "number") job.durationSec = raw.durationSec;
+          if (typeof raw.width === "number") job.width = raw.width;
+          if (typeof raw.height === "number") job.height = raw.height;
+          if (typeof raw.fps === "number") job.fps = raw.fps;
+          if (typeof raw.videoCodec === "string") job.videoCodec = raw.videoCodec;
+          if (typeof raw.audioCodec === "string") job.audioCodec = raw.audioCodec;
+          if (typeof raw.fileSizeBytes === "number") {
+            job.fileSizeBytes = raw.fileSizeBytes;
+          }
+          if (typeof raw.qaPassed === "boolean") job.qaPassed = raw.qaPassed;
+          if (Array.isArray(raw.qaChecks) && raw.qaChecks.length > 0) {
+            job.qaChecks = raw.qaChecks as typeof job.qaChecks;
+          }
+          if (typeof raw.completedAt === "string") job.completedAt = raw.completedAt;
+          if (typeof raw.approvedAt === "string") job.approvedAt = raw.approvedAt;
+          if (num === 1 && incomingCompleted && incomingStatus === "approved") {
+            state.schedule.prototypeApproved = true;
+          }
+          changed = true;
+        }
+      }
+
+      // Also reconcile IndexedDB local vault summaries if Firestore wasn't signed in yet
+      const vaults = Array.isArray(body.vaultSummaries) ? body.vaultSummaries : [];
+      for (const v of vaults) {
+        const num = Number(v?.videoNumber);
+        if (!Number.isInteger(num) || num < 1 || num > 60) continue;
+        const job = state.jobs.find((j) => j.videoNumber === num);
+        if (!job) continue;
+        if (getActiveShortsJobNumber() === num) continue;
+
+        if (job.status !== "ready_to_download" && job.status !== "approved") {
+          job.status = "ready_to_download";
+          job.qaPassed = true;
+          job.lastError = null;
+          if (typeof v.fileSizeBytes === "number" && v.fileSizeBytes > 0) {
+            job.fileSizeBytes = v.fileSizeBytes;
+          }
+          if (typeof v.durationSec === "number" && v.durationSec > 0) {
+            job.durationSec = v.durationSec;
+          }
+          if (typeof v.width === "number" && v.width > 0) job.width = v.width;
+          if (typeof v.height === "number" && v.height > 0) job.height = v.height;
+          if (!job.completedAt && typeof v.savedAt === "string") {
+            job.completedAt = v.savedAt;
+          }
+          changed = true;
+        }
+      }
+
+      if (changed) {
+        saveShortsState(state);
+      }
+      res.json(getShortsDashboardState());
+    } catch (err) {
+      res.status(500).json({
+        error:
+          err instanceof Error
+            ? err.message
+            : "Failed to sync saved Shorts state.",
+      });
+    }
+  });
+
   app.post("/api/shorts/generate/:videoNumber", async (req, res) => {
     const videoNumber = Number(req.params.videoNumber);
     if (!Number.isInteger(videoNumber) || videoNumber < 1 || videoNumber > 60) {
@@ -434,10 +611,32 @@ async function createApp() {
       return;
     }
 
+    const body = (req.body || {}) as { force?: unknown };
+    const force = body.force === true || req.query.force === "1";
+
+    const state = loadShortsState();
+    const existingJob = state.jobs.find((j) => j.videoNumber === videoNumber);
+    if (
+      existingJob &&
+      (existingJob.status === "ready_to_download" ||
+        existingJob.status === "approved") &&
+      !force
+    ) {
+      res.status(409).json({
+        alreadyGenerated: true,
+        error: `Video #${String(videoNumber).padStart(
+          2,
+          "0"
+        )} is already generated and saved. Regenerate explicitly only if you want to overwrite it.`,
+        ...getShortsDashboardState(),
+      });
+      return;
+    }
+
     const waitMode = req.query.wait === "1";
     if (waitMode) {
       try {
-        const job = await runShortProductionJob(videoNumber);
+        const job = await runShortProductionJob(videoNumber, { force });
         res.json({ job, ...getShortsDashboardState() });
       } catch (err) {
         const { status, message } = extractApiError(err);
@@ -446,10 +645,10 @@ async function createApp() {
       return;
     }
 
-    // Trigger in background so Android browsers receive immediate feedback and poll cleanly
-    runShortProductionJob(videoNumber).catch((err) => {
-      console.error(
-        `[JAVI Shorts] Video #${videoNumber} error:`,
+    // Trigger in background so Android browsers receive immediate feedback and poll cleanly (errors persist to job.lastError)
+    runShortProductionJob(videoNumber, { force }).catch((err) => {
+      console.log(
+        `[JAVI Shorts] Video #${videoNumber} halted:`,
         err instanceof Error ? err.message : err
       );
     });

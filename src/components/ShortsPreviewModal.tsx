@@ -273,6 +273,26 @@ export function ShortsPreviewModal({
                 </StudioButton>
               </div>
             </>
+          ) : currentJob.status === "ready_to_download" ||
+            currentJob.status === "approved" ? (
+            <>
+              <div className="text-xs text-[#15803d] font-medium">
+                Saved in Cloud Library ({currentJob.status === "approved" ? "Approved & Locked" : "Generated"}).
+              </div>
+              {currentJob.status !== "approved" && (
+                <StudioButton
+                  variant="secondary"
+                  size="md"
+                  className="w-full sm:w-auto"
+                  disabled={mutating || isBusy}
+                  loading={isActiveNow}
+                  icon={<RotateCcw className="w-4 h-4" aria-hidden="true" />}
+                  onClick={() => onRequestGenerate(currentJob)}
+                >
+                  Re-render on This Device
+                </StudioButton>
+              )}
+            </>
           ) : (
             <>
               <div className="text-xs text-[#6e737d]">

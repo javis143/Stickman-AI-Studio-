@@ -1,15 +1,86 @@
 import type { ShortsVideoJob } from "../types/studio";
 
+export interface FirstCommentOption {
+  id: "question" | "cheatsheet" | "poll";
+  label: string;
+  text: string;
+}
+
 export interface VideoSocialMetadata {
   title: string;
   description: string;
   hashtags: string[];
   hashtagsString: string;
+  firstComments: FirstCommentOption[];
+  pinnedFirstComment: string;
   formattedUploadPack: string;
 }
 
+function buildFirstComments(
+  job: ShortsVideoJob,
+  cleanTopic: string,
+  numPad: string,
+  lower: string
+): FirstCommentOption[] {
+  const coreSummary = (
+    job.hookSummary && job.hookSummary.trim().length > 15
+      ? job.hookSummary
+      : job.description
+  ).trim();
+
+  let questionText = "";
+  let pollText = "";
+
+  if (lower.includes("led") || lower.includes("resistor")) {
+    questionText = `Quick question from Video #${numPad} ⚡ Have you ever accidentally burned out an LED by wiring it straight to a battery without a resistor? Drop what happened in the comments! 👇`;
+    pollText = `Quick check for builders: Which resistor value do you grab most often for a 5V LED—220Ω, 330Ω, or 1kΩ? Reply with your pick! 👇`;
+  } else if (lower.includes("diode")) {
+    questionText = `From Video #${numPad} ⚡ Why do you think diodes are called the "one-way valves" of electronics—and where have you seen one used in real gear? Share your example below! 👇`;
+    pollText = `Quick poll: Did you know the silver stripe on a diode marks the cathode (negative exit side)? Reply YES or LEARNED IT TODAY! 👇`;
+  } else if (lower.includes("capacitor")) {
+    questionText = `Video #${numPad} Check ⚡ If a capacitor stores charge like a tiny rapid tank, what circuit do you think needs it most—camera flashes, audio filters, or power supplies? Drop your guess! 👇`;
+    pollText = `Be honest before watching this—did you know a capacitor blocks steady DC while letting quick AC changes pass? Reply YES or NO! 👇`;
+  } else if (
+    lower.includes("voltage") ||
+    lower.includes("current") ||
+    lower.includes("resistance")
+  ) {
+    questionText = `Ohm's Law check from Video #${numPad} ⚡ In simple terms, which one actually causes heat and damage when it gets too high—voltage (pressure) or current (flow)? Drop your answer below! 👇`;
+    pollText = `Which analogy clicks fastest for you—water pressure vs. flow, or highway traffic vs. speed limit? Reply A or B! 👇`;
+  } else if (lower.includes("transistor")) {
+    questionText = `Video #${numPad} Question ⚡ Tiny transistors switch billions of times a second inside your phone—what's the first project you'd build with one as a switch? Comment below! 👇`;
+    pollText = `Quick poll: Have you ever built a circuit using a transistor as an electronic switch or amplifier yet? Reply YES or NOT YET! 👇`;
+  } else if (lower.includes("battery") || lower.includes("solar")) {
+    questionText = `From Video #${numPad} 🔋 What's the most surprising thing about how energy gets stored or converted here—and which power topic should JAVI cover next? Tell me below! 👇`;
+    pollText = `Quick poll: Which power tech excites you more for everyday builds—faster batteries or higher-efficiency solar cells? Reply A or B! 👇`;
+  } else {
+    questionText = `Quick question after watching Video #${numPad} (${cleanTopic}) ⚡ Did this breakdown make sense in 30 seconds, and which topic should we animate next in the 60-video series? Comment below! 👇`;
+    pollText = `Be honest—before this Short, did you already know the real reason behind "${cleanTopic}"? Reply YES or LEARNED SOMETHING NEW! 👇`;
+  }
+
+  const cheatsheetText = `📌 Pin Cheat-Sheet (#${numPad}/60 · ${cleanTopic}):\n${coreSummary}\n\nSave this Short for your next build & comment what you want JAVI to explain next! ⚡`;
+
+  return [
+    {
+      id: "question",
+      label: "Question Hook",
+      text: questionText,
+    },
+    {
+      id: "cheatsheet",
+      label: "Cheat-Sheet Pin",
+      text: cheatsheetText,
+    },
+    {
+      id: "poll",
+      label: "Quick Poll",
+      text: pollText,
+    },
+  ];
+}
+
 /**
- * Generate platform-tailored social metadata (Title, Description, Hashtags)
+ * Generate platform-tailored social metadata (Title, Description, First Comments, Hashtags)
  * optimized for YouTube Shorts, TikTok, and Instagram Reels.
  */
 export function generateVideoSocialMetadata(
@@ -99,12 +170,19 @@ export function generateVideoSocialMetadata(
 
   const description = descriptionLines.join("\n");
 
-  // 4. Formatted All-in-One Upload Pack ready to paste into creator studio
+  // 4. First Comments to pin right after publishing
+  const firstComments = buildFirstComments(job, cleanTopic, numPad, lower);
+  const pinnedFirstComment = firstComments[0]?.text || "";
+
+  // 5. Formatted All-in-One Upload Pack ready to paste into creator studio
   const formattedUploadPack = `[TITLE]
 ${title}
 
 [DESCRIPTION]
 ${description}
+
+[FIRST PINNED COMMENT]
+${pinnedFirstComment}
 `;
 
   return {
@@ -112,6 +190,8 @@ ${description}
     description,
     hashtags: combinedTags,
     hashtagsString,
+    firstComments,
+    pinnedFirstComment,
     formattedUploadPack,
   };
 }

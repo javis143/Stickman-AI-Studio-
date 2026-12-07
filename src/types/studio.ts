@@ -416,6 +416,8 @@ export interface ShortsVideoJob {
   updatedAt: string;
   completedAt: string | null;
   approvedAt: string | null;
+  vaultSaved?: boolean;
+  vaultSavedAt?: string | null;
 }
 
 export interface ShortsScheduleConfig {

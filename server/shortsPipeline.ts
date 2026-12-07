@@ -68,7 +68,8 @@ function parseHhMmMinutes(hhmm: string): number {
 }
 
 export async function runShortProductionJob(
-  videoNumber: number
+  videoNumber: number,
+  options?: { force?: boolean }
 ): Promise<ShortsVideoJob> {
   if (activeJobNumber !== null) {
     throw new Error(
@@ -83,6 +84,17 @@ export async function runShortProductionJob(
   const target = initialState.jobs.find((j) => j.videoNumber === videoNumber);
   if (!target) {
     throw new Error(`Video #${videoNumber} does not exist in the 60-video queue.`);
+  }
+
+  const alreadyGenerated =
+    target.status === "ready_to_download" || target.status === "approved";
+  if (alreadyGenerated && !options?.force) {
+    throw new Error(
+      `Video #${String(videoNumber).padStart(
+        2,
+        "0"
+      )} is already generated and saved. Regenerate explicitly if you want to overwrite it.`
+    );
   }
 
   activeJobNumber = videoNumber;
@@ -151,8 +163,9 @@ STRICT REQUIREMENTS:
   ${
     isLedTopic
       ? `- Use "circuit_direct_led" for the burnout hook, "comparison_split" for 20mA vs 200+mA, "circuit_series_resistor" for the 220Ω series resistor, "water_pipe_analogy" for flow restriction, and "cta_card" for closing takeaway.`
-      : `- Choose from "custom_illustration", "comparison_split", "diagram_flow", "formula_board", or "cta_card" tailored strictly to this topic.`
+      : `- Prefer "custom_illustration" for visual hook, mechanism, analogy, and takeaway scenes (at least 3-4 scenes), and "comparison_split" or "diagram_flow" where comparing two states. EVERY scene will render a visual image or shaded diagram.`
   }
+- componentPhotoQuery: provide 2-3 real tangible hardware/physics noun words for Wikipedia photo search (e.g. "electrolytic capacitor", "silicon diode", "digital multimeter", "copper coil", "solar cell"). NEVER include words like "illustration", "diagram", "infographic", "cartoon", or "showing".
 - characterAction: "shocked" | "explaining" | "pointing" | "holding_tool" | "writing_board" | "waving" | "thinking" | "celebrating"
 - characterEmotion: "surprised" | "focused" | "happy" | "excited" | "confused" | "neutral"
 - cameraMotion: "static" | "slow_push" | "pan_left" | "pan_right" | "shake"
@@ -209,7 +222,7 @@ STRICT REQUIREMENTS:
       required: ["scriptTitle", "hookSummary", "scenes"],
     };
 
-    const callStoryboard = (model: string, maxAttempts = 2) =>
+    const callStoryboard = (model: string, maxAttempts = 2, timeoutMs = 26000) =>
       runWithAiPool(
         (ai) =>
           ai.models.generateContent({
@@ -230,19 +243,30 @@ STRICT REQUIREMENTS:
           taskLabel: `Short #${String(videoNumber).padStart(2, "0")}: ${target.topic}`,
           modelName: model,
           maxAttempts,
+          timeoutMs,
         }
       );
 
     let planRes;
     try {
-      planRes = await Promise.race([
-        callStoryboard("gemini-4-hydrogen", 1),
-        new Promise<never>((_, reject) =>
-          setTimeout(() => reject(new Error("Primary storyboard timeout")), 14000)
-        ),
-      ]);
+      planRes = await callStoryboard("gemini-4-hydrogen", 2, 24000);
     } catch {
-      planRes = await callStoryboard("gemini-3.1-flash-lite", 2);
+      await new Promise((r) => setTimeout(r, 1200));
+      try {
+        planRes = await callStoryboard("gemini-3.1-flash-lite", 3, 30000);
+      } catch (liteErr) {
+        const info = extractApiError(liteErr);
+        if (info.status !== 503 && info.status !== 429) {
+          throw liteErr;
+        }
+        // Brief demand-spike cooldown before final recovery attempt
+        await new Promise((r) => setTimeout(r, 4000));
+        try {
+          planRes = await callStoryboard("gemini-4-hydrogen", 2, 26000);
+        } catch {
+          planRes = await callStoryboard("gemini-3.1-flash-lite", 2, 30000);
+        }
+      }
     }
 
     const parsedPlan = JSON.parse((planRes.text || "{}").trim()) as {
@@ -291,13 +315,13 @@ STRICT REQUIREMENTS:
         0
       );
 
-      if (totalWords < 76 || totalWords > 96) {
+      if (totalWords < 72 || totalWords > 88) {
         try {
           const trimRes = await runWithAiPool(
             (ai) =>
               ai.models.generateContent({
                 model: "gemini-3.1-flash-lite",
-                contents: `Rewrite these ${scenes.length} YouTube Short narration lines so the TOTAL word count across all lines combined is strictly 82 to 90 words (target ~30 seconds spoken at a natural pace). Keep technical accuracy and punchy beginner clarity. Return JSON { "narrations": string[] } with exact length ${scenes.length}.\n\nLines:\n${JSON.stringify(
+                contents: `Rewrite these ${scenes.length} YouTube Short narration lines so the TOTAL word count across all lines combined is strictly 78 to 85 words (target ~30 seconds spoken at a natural pace). Keep technical accuracy and punchy beginner clarity. Return JSON { "narrations": string[] } with exact length ${scenes.length}.\n\nLines:\n${JSON.stringify(
                   scenes.map((s) => s.narration)
                 )}`,
                 config: {
@@ -377,28 +401,60 @@ STRICT REQUIREMENTS:
         videoNumber,
         scenes,
       });
+    }
 
-      for (let i = 0; i < scenes.length; i++) {
-        if (scenes[i].visualType === "custom_illustration" && !scenes[i].imageUrl) {
-          try {
-            const imgRes = await runImageAgent({
-              projectId: `short_${videoNumber}`,
-              sceneId: scenes[i].id,
-              topic: target.topic,
-              researchSummary,
-              sceneTitle: scenes[i].title,
-              narration: scenes[i].narration,
-              imagePrompt: scenes[i].visualInstructions || scenes[i].visualMetaphor,
-              componentPhotoQuery: scenes[i].componentPhotoQuery,
-              diagramLabels: scenes[i].diagramLabels,
-              visualStyle: "minimal_line",
-              imageMode: "diagram",
-            });
-            scenes[i] = { ...scenes[i], imageUrl: imgRes.imageUrl };
-          } catch {
-            // Vector schematic draws cleanly as fallback
+    // Generate rich photos & shaded diagrams for ALL scenes in Videos #2-#60 (and any custom_illustration in #1)
+    for (let i = 0; i < scenes.length; i++) {
+      const sc = scenes[i];
+      const needsVisual =
+        videoNumber >= 2 || sc.visualType === "custom_illustration";
+      if (!needsVisual) continue;
+
+      let hasValidAsset = false;
+      if (sc.imageUrl && sc.imageUrl.startsWith("/storage/")) {
+        const rel = sc.imageUrl.replace(/^\/storage\//, "");
+        const diskPath = path.resolve(
+          path.dirname(getShortMp4DiskPath(target.outputFilename)),
+          "..",
+          rel
+        );
+        if (fs.existsSync(diskPath) && fs.statSync(diskPath).size > 500) {
+          hasValidAsset = true;
+          // Repair legacy xmlns="" SVGs in place if present
+          if (diskPath.endsWith(".svg")) {
+            const rawSvg = fs.readFileSync(diskPath, "utf8");
+            if (rawSvg.includes('xmlns=""')) {
+              fs.writeFileSync(
+                diskPath,
+                rawSvg.replace('xmlns=""', 'xmlns="http://www.w3.org/2000/svg"'),
+                "utf8"
+              );
+            }
           }
         }
+      }
+
+      if (!hasValidAsset) {
+        try {
+          const preferPhoto = i === 0 || i === scenes.length - 1;
+          const imgRes = await runImageAgent({
+            projectId: `short_${videoNumber}`,
+            sceneId: sc.id,
+            topic: target.topic,
+            researchSummary,
+            sceneTitle: sc.title,
+            narration: sc.narration,
+            imagePrompt: sc.visualInstructions || sc.visualMetaphor || sc.headline,
+            componentPhotoQuery: sc.componentPhotoQuery,
+            diagramLabels: sc.diagramLabels,
+            visualStyle: "minimal_line",
+            imageMode: preferPhoto ? "auto" : "diagram",
+          });
+          scenes[i] = { ...sc, imageUrl: imgRes.imageUrl };
+        } catch {
+          // Renderer handles graceful vector fallback if needed
+        }
+        await new Promise((r) => setTimeout(r, 250));
       }
     }
 
@@ -563,10 +619,10 @@ export async function runScheduledDoualaTick(): Promise<{
   freshState.schedule.lastRunSlotKey = activeSlotKeyToRun;
   saveShortsState(freshState);
 
-  // Trigger in background cleanly
+  // Trigger in background cleanly (failure state is persisted to job.lastError for UI)
   runShortProductionJob(nextJob.videoNumber).catch((err) => {
-    console.error(
-      `[JAVI Scheduler] Video #${nextJob.videoNumber} failed:`,
+    console.log(
+      `[JAVI Scheduler] Video #${nextJob.videoNumber} halted:`,
       err instanceof Error ? err.message : err
     );
   });

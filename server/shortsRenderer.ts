@@ -464,32 +464,112 @@ function drawSceneVisualBox(
   const progress = Math.min(1, localTime / Math.max(0.5, sceneDur));
   const customImg = scene.imageUrl ? imageCache.get(scene.imageUrl) : undefined;
 
-  if (customImg && scene.visualType === "custom_illustration") {
-    const pad = 16;
+  if (customImg) {
+    const pad = 14;
     const cardX = boxX + pad;
     const cardY = boxY + pad;
     const cardW = boxW - pad * 2;
-    const cardH = boxH - pad * 2;
+    const isComparison =
+      scene.visualType === "comparison_split" &&
+      (scene.diagramLabels?.length || 0) >= 4;
+    const cardH = isComparison ? Math.round((boxH - pad * 2) * 0.68) : boxH - pad * 2;
+    const cardCx = cardX + cardW / 2;
+    const cardCy = cardY + cardH / 2;
 
     ctx.save();
+    ctx.shadowColor = "rgba(15, 23, 42, 0.10)";
+    ctx.shadowBlur = 18;
+    ctx.shadowOffsetY = 6;
     ctx.fillStyle = JAVI_PALETTE.surface;
     ctx.strokeStyle = JAVI_PALETTE.green;
     ctx.lineWidth = 4;
     drawRoundedRect(ctx, cardX, cardY, cardW, cardH, 20);
     ctx.fill();
+    ctx.shadowColor = "transparent";
     ctx.stroke();
 
     ctx.beginPath();
-    ctx.roundRect(cardX + 6, cardY + 6, cardW - 12, cardH - 12, 14);
+    ctx.roundRect(cardX + 5, cardY + 5, cardW - 10, cardH - 10, 15);
     ctx.clip();
 
-    const iw = customImg.width || 800;
-    const ih = customImg.height || 500;
-    const fit = Math.min((cardW - 24) / iw, (cardH - 24) / ih);
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = "high";
+
+    const iw = customImg.width || 960;
+    const ih = customImg.height || 600;
+    const isBitmapPhoto = Boolean(
+      scene.imageUrl && /\.(jpe?g|png|webp)(\?|$)/i.test(scene.imageUrl)
+    );
+    const kenBurns = 1 + progress * 0.055;
+    const fit = isBitmapPhoto
+      ? Math.max((cardW - 8) / iw, (cardH - 8) / ih) * kenBurns
+      : Math.min((cardW - 18) / iw, (cardH - 18) / ih) * (1 + progress * 0.035);
     const dw = iw * fit;
     const dh = ih * fit;
-    ctx.drawImage(customImg, cx - dw / 2, cy - dh / 2, dw, dh);
+
+    if (!isBitmapPhoto) {
+      ctx.fillStyle = "#FFFFFF";
+      ctx.fillRect(cardX, cardY, cardW, cardH);
+    }
+    ctx.drawImage(customImg, cardCx - dw / 2, cardCy - dh / 2, dw, dh);
+
+    if (isBitmapPhoto && scene.diagramLabels.length > 0 && !isComparison) {
+      const chipText = scene.diagramLabels.slice(0, 2).join("  •  ");
+      ctx.font = "700 22px sans-serif";
+      const tw = Math.min(cardW - 48, ctx.measureText(chipText).width + 44);
+      const chipH = 44;
+      const chipX = cardCx - tw / 2;
+      const chipY = cardY + cardH - chipH - 14;
+      ctx.fillStyle = "rgba(15, 23, 42, 0.82)";
+      drawRoundedRect(ctx, chipX, chipY, tw, chipH, 12);
+      ctx.fill();
+      ctx.fillStyle = "#FFFFFF";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(chipText, cardCx, chipY + chipH / 2, tw - 24);
+    }
     ctx.restore();
+
+    if (isComparison) {
+      const labels = scene.diagramLabels || [];
+      const lTitle = labels[0] || "State A";
+      const lVal = labels[1] || "Unregulated";
+      const rTitle = labels[3] || labels[2] || "State B";
+      const rVal = labels[4] || "Controlled";
+      const stripY = cardY + cardH + 12;
+      const stripH = boxY + boxH - pad - stripY;
+      const halfW = (cardW - 14) / 2;
+
+      ctx.save();
+      ctx.fillStyle = "#FEF2F2";
+      ctx.strokeStyle = JAVI_PALETTE.red;
+      ctx.lineWidth = progress < 0.5 ? 4 : 2.5;
+      drawRoundedRect(ctx, cardX, stripY, halfW, stripH, 14);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = "#991B1B";
+      ctx.textAlign = "center";
+      ctx.font = "700 21px sans-serif";
+      ctx.fillText(lTitle, cardX + halfW / 2, stripY + stripH * 0.38, halfW - 20);
+      ctx.font = "700 25px monospace";
+      ctx.fillText(lVal, cardX + halfW / 2, stripY + stripH * 0.76, halfW - 20);
+
+      const rx = cardX + halfW + 14;
+      ctx.fillStyle = "#F0FDF4";
+      ctx.strokeStyle = JAVI_PALETTE.greenDark;
+      ctx.lineWidth = progress >= 0.5 ? 4 : 2.5;
+      drawRoundedRect(ctx, rx, stripY, halfW, stripH, 14);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = JAVI_PALETTE.greenDark;
+      ctx.font = "700 21px sans-serif";
+      ctx.fillText(rTitle, rx + halfW / 2, stripY + stripH * 0.38, halfW - 20);
+      ctx.font = "700 25px monospace";
+      ctx.fillText(rVal, rx + halfW / 2, stripY + stripH * 0.76, halfW - 20);
+      ctx.restore();
+    }
     return;
   }
 
@@ -693,26 +773,56 @@ function drawSceneVisualBox(
     return;
   }
 
-  // Formula board / diagram_flow / cta_card / generic clean schematic card
+  // Formula board / diagram_flow / cta_card fallback: connected technical schematic nodes with animated signal pulses
+  ctx.save();
   ctx.fillStyle = JAVI_PALETTE.surface;
-  ctx.strokeStyle = JAVI_PALETTE.ink;
-  ctx.lineWidth = 4.5;
-  drawRoundedRect(ctx, boxX + 32, boxY + 32, boxW - 64, boxH - 64, 22);
+  ctx.strokeStyle = JAVI_PALETTE.greenDark;
+  ctx.lineWidth = 4;
+  drawRoundedRect(ctx, boxX + 24, boxY + 24, boxW - 48, boxH - 48, 22);
   ctx.fill();
   ctx.stroke();
 
-  const lines = scene.diagramLabels.length
-    ? scene.diagramLabels.slice(0, 4)
-    : [scene.headline || scene.title];
+  const lines = (
+    scene.diagramLabels.length ? scene.diagramLabels : [scene.headline || scene.title]
+  ).slice(0, 3);
+  const nodeCount = Math.max(1, lines.length);
+  const startY = boxY + 110;
+  const stepY = nodeCount > 1 ? Math.min(130, (boxH - 210) / (nodeCount - 1)) : 0;
+
+  if (nodeCount > 1) {
+    ctx.strokeStyle = JAVI_PALETTE.green;
+    ctx.lineWidth = 5;
+    ctx.beginPath();
+    ctx.moveTo(cx, startY);
+    ctx.lineTo(cx, startY + stepY * (nodeCount - 1));
+    ctx.stroke();
+
+    const pulseT = (localTime * 0.7) % 1;
+    const pulseY = startY + pulseT * stepY * (nodeCount - 1);
+    ctx.fillStyle = JAVI_PALETTE.greenDark;
+    ctx.beginPath();
+    ctx.arc(cx, pulseY, 9, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
   lines.forEach((line, idx) => {
-    const revealAt = idx / Math.max(1, lines.length);
-    if (progress < revealAt * 0.55) return;
-    const ly = boxY + 128 + idx * 88;
-    ctx.fillStyle = idx === 0 ? JAVI_PALETTE.greenDark : JAVI_PALETTE.ink;
-    ctx.font = idx === 0 ? "700 34px monospace" : "700 28px sans-serif";
+    const ny = startY + idx * stepY;
+    const nodeW = boxW - 140;
+    const nodeH = 74;
+    ctx.fillStyle = idx === 1 ? "#ECFDF5" : "#F8FAFC";
+    ctx.strokeStyle = idx === 1 ? JAVI_PALETTE.greenDark : JAVI_PALETTE.ink;
+    ctx.lineWidth = 3.5;
+    drawRoundedRect(ctx, cx - nodeW / 2, ny - nodeH / 2, nodeW, nodeH, 16);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = idx === 1 ? JAVI_PALETTE.greenDark : JAVI_PALETTE.ink;
+    ctx.font = idx === 0 ? "700 28px monospace" : "700 26px sans-serif";
     ctx.textAlign = "center";
-    ctx.fillText(line, cx, ly, boxW - 110);
+    ctx.textBaseline = "middle";
+    ctx.fillText(line, cx, ny, nodeW - 36);
   });
+  ctx.restore();
 }
 
 function drawCaptionOverlay(
@@ -1087,15 +1197,30 @@ export async function runShortsQualityChecks(options: {
     detail: "Locked JAVI rig (circle head, 3 hair strokes, #22C55E green tie)",
   });
 
-  // 7. Visuals match narration
-  const visualsMatchOk = job.scenes.every(
-    (s) => Boolean(s.headline?.trim()) && Boolean(s.visualType?.trim()) && s.diagramLabels.length > 0
-  );
+  // 7. Visuals match narration & scene imagery density
+  const scenesWithImageAssets = job.scenes.filter((s) => {
+    if (!s.imageUrl || !s.imageUrl.startsWith("/storage/")) return false;
+    const rel = s.imageUrl.replace(/^\/storage\//, "");
+    const diskPath = path.resolve(STORAGE_ROOT, rel);
+    return (
+      diskPath.startsWith(path.resolve(STORAGE_ROOT) + path.sep) &&
+      fs.existsSync(diskPath) &&
+      fs.statSync(diskPath).size > 500
+    );
+  }).length;
+  const minImagesRequired = job.videoNumber >= 2 ? Math.min(4, job.scenes.length) : 0;
+  const visualsMatchOk =
+    job.scenes.every(
+      (s) => Boolean(s.headline?.trim()) && Boolean(s.visualType?.trim()) && s.diagramLabels.length > 0
+    ) && scenesWithImageAssets >= minImagesRequired;
   checks.push({
     id: "visual_alignment",
-    label: "Visual diagrams aligned to narration",
+    label: "Visual diagrams & scene images aligned to narration",
     passed: visualsMatchOk,
-    detail: `${job.scenes.length} timed visual scenes verified`,
+    detail:
+      job.videoNumber >= 2
+        ? `${scenesWithImageAssets}/${job.scenes.length} scene visuals verified`
+        : `${job.scenes.length} timed visual scenes verified`,
   });
 
   // 8. Technical accuracy & beginner-friendly language
