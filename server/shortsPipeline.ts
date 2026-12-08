@@ -69,7 +69,7 @@ function parseHhMmMinutes(hhmm: string): number {
 
 export async function runShortProductionJob(
   videoNumber: number,
-  options?: { force?: boolean }
+  options?: { force?: boolean; restoreMp4Only?: boolean }
 ): Promise<ShortsVideoJob> {
   if (activeJobNumber !== null) {
     throw new Error(
@@ -86,9 +86,10 @@ export async function runShortProductionJob(
     throw new Error(`Video #${videoNumber} does not exist in the 60-video queue.`);
   }
 
+  const wasAlreadyApproved = target.status === "approved";
   const alreadyGenerated =
-    target.status === "ready_to_download" || target.status === "approved";
-  if (alreadyGenerated && !options?.force) {
+    target.status === "ready_to_download" || wasAlreadyApproved;
+  if (alreadyGenerated && !options?.force && !options?.restoreMp4Only) {
     throw new Error(
       `Video #${String(videoNumber).padStart(
         2,
@@ -106,7 +107,7 @@ export async function runShortProductionJob(
     updateSingleJob(videoNumber, (job) => ({
       ...job,
       status: "queued",
-      attempts: job.attempts + 1,
+      attempts: options?.restoreMp4Only ? job.attempts : job.attempts + 1,
       lastError: null,
       qaPassed: false,
       qaChecks: [],
@@ -126,14 +127,15 @@ export async function runShortProductionJob(
       .includes("duration");
 
     const hasSavedScript =
-      !failedDueToDuration &&
-      Boolean(researchSummary) &&
-      scenes.length >= 3 &&
-      savedWordCount >= 76 &&
-      savedWordCount <= 96 &&
-      (target.status === "script_generated" ||
-        target.status === "scenes_generated" ||
-        target.status === "failed");
+      (Boolean(options?.restoreMp4Only) && scenes.length >= 3) ||
+      (!failedDueToDuration &&
+        Boolean(researchSummary) &&
+        scenes.length >= 3 &&
+        savedWordCount >= 76 &&
+        savedWordCount <= 96 &&
+        (target.status === "script_generated" ||
+          target.status === "scenes_generated" ||
+          target.status === "failed"));
 
     if (!hasSavedScript) {
       // Step 1 & 2 & 3: Research Agent + Technical Accuracy Check
@@ -524,13 +526,23 @@ STRICT REQUIREMENTS:
 
     const finalState = updateSingleJob(videoNumber, (job) => ({
       ...job,
-      status: qaResult.passed ? "ready_to_download" : "failed",
+      status: qaResult.passed
+        ? wasAlreadyApproved && options?.restoreMp4Only
+          ? "approved"
+          : "ready_to_download"
+        : "failed",
       qaPassed: qaResult.passed,
       qaChecks: qaResult.checks,
       lastError: qaResult.passed
         ? null
         : `Quality check review needed: ${failedCheckNames.join("; ")}`,
-      completedAt: qaResult.passed ? new Date().toISOString() : job.completedAt,
+      completedAt: qaResult.passed
+        ? job.completedAt || new Date().toISOString()
+        : job.completedAt,
+      approvedAt:
+        qaResult.passed && wasAlreadyApproved && options?.restoreMp4Only
+          ? job.approvedAt || new Date().toISOString()
+          : job.approvedAt,
     }));
 
     // Update Douala slot key if this ran while scheduled

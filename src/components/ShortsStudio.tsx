@@ -18,6 +18,7 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useFirebaseAuth } from "../contexts/FirebaseContext";
+import { isFirestoreOfflineError } from "../lib/firebase";
 import {
   isPersistableStatus,
   loadUserShortsLibrary,
@@ -133,7 +134,13 @@ export function ShortsStudio() {
   );
   const [pendingCharFile, setPendingCharFile] = useState<File | null>(null);
   const [vaultSavedCount, setVaultSavedCount] = useState(0);
+  const [cloudSavedCount, setCloudSavedCount] = useState(0);
   const [cloudSyncing, setCloudSyncing] = useState(false);
+  const [readyDownload, setReadyDownload] = useState<{
+    filename: string;
+    blobUrl: string;
+    directUrl: string | null;
+  } | null>(null);
 
   const charUploadRef = useRef<HTMLInputElement | null>(null);
   const vaultUrlsRef = useRef<
@@ -145,6 +152,8 @@ export function ShortsStudio() {
   const cachingSetRef = useRef<Set<number>>(new Set());
   const syncedFingerprintRef = useRef<Map<number, string>>(new Map());
   const didInitialHydrateRef = useRef<string | null>(null);
+  const hydratedCloudUidRef = useRef<string | null>(null);
+  const cloudOfflineUntilRef = useRef<number>(0);
 
   const { user, authReady, authBusy, authError, signIn, clearAuthError } =
     useFirebaseAuth();
@@ -218,6 +227,19 @@ export function ShortsStudio() {
           void fetchAndCacheMp4InVault(job)
             .then((saved) => {
               if (saved) {
+                const prevCached = vaultUrlsRef.current.get(job.videoNumber);
+                if (prevCached) {
+                  URL.revokeObjectURL(prevCached.mp4Url);
+                  if (prevCached.thumbUrl) URL.revokeObjectURL(prevCached.thumbUrl);
+                }
+                vaultUrlsRef.current.set(job.videoNumber, {
+                  mp4Url: URL.createObjectURL(saved.mp4Blob),
+                  thumbUrl: saved.thumbBlob
+                    ? URL.createObjectURL(saved.thumbBlob)
+                    : null,
+                  fileSizeBytes: saved.fileSizeBytes,
+                  savedAt: saved.savedAt,
+                });
                 setVaultSavedCount((prev) => prev + 1);
                 setData((curr) =>
                   curr
@@ -245,22 +267,48 @@ export function ShortsStudio() {
     []
   );
 
+  const getJobSyncFingerprint = (job: {
+    status: string;
+    attempts: number;
+    qaPassed: boolean;
+    scenes?: unknown[];
+    fileSizeBytes?: number | null;
+  }) =>
+    `${job.status}|${job.attempts}|${job.qaPassed}|${
+      Array.isArray(job.scenes) ? job.scenes.length : 0
+    }|${job.fileSizeBytes ?? 0}`;
+
   const syncCompletedJobsToFirestore = useCallback(
-    async (dashboardState: ShortsDashboardState) => {
+    async (dashboardState: ShortsDashboardState, forceRetry = false) => {
       if (!user || !user.emailVerified) return;
+      if (!forceRetry && Date.now() < cloudOfflineUntilRef.current) return;
+
+      let syncedAny = false;
       for (const job of dashboardState.jobs) {
         if (!isPersistableStatus(job.status)) continue;
-        const fp = `${job.status}|${job.attempts}|${job.updatedAt}|${job.qaPassed}`;
+        const fp = getJobSyncFingerprint(job);
         if (syncedFingerprintRef.current.get(job.videoNumber) === fp) continue;
         try {
           await saveShortToFirestore(user, job);
+          cloudOfflineUntilRef.current = 0;
           syncedFingerprintRef.current.set(job.videoNumber, fp);
+          syncedAny = true;
         } catch (err) {
+          if (isFirestoreOfflineError(err)) {
+            cloudOfflineUntilRef.current = Date.now() + 60_000;
+            console.warn(
+              "Cloud Firestore is currently unreachable; pausing automatic Shorts sync for 60s."
+            );
+            break;
+          }
           console.error(
             `Cloud sync error for Video #${job.videoNumber}:`,
             err
           );
         }
+      }
+      if (syncedAny || syncedFingerprintRef.current.size > 0) {
+        setCloudSavedCount(syncedFingerprintRef.current.size);
       }
     },
     [user]
@@ -280,7 +328,13 @@ export function ShortsStudio() {
           setSlot1Draft(enriched.schedule.slot1Time);
           setSlot2Draft(enriched.schedule.slot2Time);
         }
-        void syncCompletedJobsToFirestore(enriched);
+        if (
+          user &&
+          user.emailVerified &&
+          hydratedCloudUidRef.current === user.uid
+        ) {
+          void syncCompletedJobsToFirestore(enriched);
+        }
       } catch (err) {
         if (!quiet) {
           setError(
@@ -293,38 +347,58 @@ export function ShortsStudio() {
         if (!quiet) setLoading(false);
       }
     },
-    [enrichStateWithVault, syncCompletedJobsToFirestore]
+    [enrichStateWithVault, syncCompletedJobsToFirestore, user]
   );
 
   useEffect(() => {
     fetchState(false);
   }, [fetchState]);
 
-  // Rehydrate server & local state from Firestore + IndexedDB Video Vault on boot / Google Sign-In
-  useEffect(() => {
-    if (!authReady) return;
-    const syncKey = user?.uid || "local_vault_only";
-    if (didInitialHydrateRef.current === syncKey) return;
-    didInitialHydrateRef.current = syncKey;
-
-    let active = true;
-    async function hydrateSavedLibrary() {
+  const runCloudHydrationAndSync = useCallback(
+    async (showNotice = false) => {
+      if (!authReady) return;
+      if (showNotice) {
+        cloudOfflineUntilRef.current = 0;
+      }
       setCloudSyncing(Boolean(user));
+      let cloudReachable = true;
       try {
         const vaultSummaries = await listVaultSummaries();
         let cloudShorts: unknown[] = [];
         let cloudSchedule: unknown = null;
 
         if (user && user.emailVerified) {
-          const lib = await loadUserShortsLibrary(user.uid);
-          cloudShorts = lib.shorts;
-          cloudSchedule = lib.schedule;
-          for (const sc of lib.shorts) {
-            const fp = `${sc.status}|${sc.attempts}|${sc.qaPassed}`;
-            syncedFingerprintRef.current.set(sc.videoNumber, fp);
+          try {
+            const lib = await loadUserShortsLibrary(user.uid);
+            cloudShorts = lib.shorts;
+            cloudSchedule = lib.schedule;
+            cloudOfflineUntilRef.current = 0;
+            hydratedCloudUidRef.current = user.uid;
+            for (const sc of lib.shorts) {
+              syncedFingerprintRef.current.set(
+                sc.videoNumber,
+                getJobSyncFingerprint(sc)
+              );
+            }
+            setCloudSavedCount(lib.shorts.length);
+          } catch (cloudErr) {
+            if (isFirestoreOfflineError(cloudErr)) {
+              cloudReachable = false;
+              cloudOfflineUntilRef.current = Date.now() + 60_000;
+              console.warn(
+                "Cloud Firestore unreachable during initial hydration; using server storage & Video Vault."
+              );
+            } else {
+              throw cloudErr;
+            }
           }
+        } else {
+          hydratedCloudUidRef.current = null;
+          syncedFingerprintRef.current.clear();
+          setCloudSavedCount(0);
         }
 
+        let latestState: ShortsDashboardState | null = null;
         if (
           cloudShorts.length > 0 ||
           cloudSchedule ||
@@ -339,33 +413,88 @@ export function ShortsStudio() {
               vaultSummaries,
             }),
           });
-          if (syncRes.ok && active) {
-            const synced = (await syncRes.json()) as ShortsDashboardState;
-            const enriched = await enrichStateWithVault(synced);
-            setData(enriched);
-            setTimezoneDraft(enriched.schedule.timezone);
-            setSlot1Draft(enriched.schedule.slot1Time);
-            setSlot2Draft(enriched.schedule.slot2Time);
-            if (user && user.emailVerified) {
-              await syncCompletedJobsToFirestore(enriched);
-              if (!cloudSchedule) {
+          if (syncRes.ok) {
+            latestState = (await syncRes.json()) as ShortsDashboardState;
+          }
+        }
+
+        if (!latestState) {
+          const res = await fetch("/api/shorts/state", { cache: "no-store" });
+          if (res.ok) {
+            latestState = (await res.json()) as ShortsDashboardState;
+          }
+        }
+
+        if (latestState) {
+          const enriched = await enrichStateWithVault(latestState);
+          setData(enriched);
+          setTimezoneDraft(enriched.schedule.timezone);
+          setSlot1Draft(enriched.schedule.slot1Time);
+          setSlot2Draft(enriched.schedule.slot2Time);
+          if (user && user.emailVerified && cloudReachable) {
+            await syncCompletedJobsToFirestore(enriched, showNotice);
+            if (!cloudSchedule && Date.now() >= cloudOfflineUntilRef.current) {
+              try {
                 await saveScheduleConfigToFirestore(user, enriched.schedule);
+              } catch (cfgErr) {
+                if (isFirestoreOfflineError(cfgErr)) {
+                  cloudReachable = false;
+                  cloudOfflineUntilRef.current = Date.now() + 60_000;
+                } else {
+                  throw cfgErr;
+                }
               }
             }
           }
         }
-      } catch (err) {
-        console.error("Failed to hydrate saved Shorts library:", err);
-      } finally {
-        if (active) setCloudSyncing(false);
-      }
-    }
 
-    void hydrateSavedLibrary();
-    return () => {
-      active = false;
-    };
-  }, [authReady, user, enrichStateWithVault, syncCompletedJobsToFirestore]);
+        if (showNotice && user && user.emailVerified) {
+          if (cloudReachable) {
+            setNotice(
+              `Synced ${syncedFingerprintRef.current.size} generated Shorts to Firestore.`
+            );
+          } else {
+            setError(
+              "Cloud Firestore could not be reached from your current network. Generated videos remain safely saved on the server and in your local Video Vault."
+            );
+          }
+        }
+      } catch (err) {
+        if (isFirestoreOfflineError(err)) {
+          cloudOfflineUntilRef.current = Date.now() + 60_000;
+          console.warn(
+            "Cloud Firestore unreachable; keeping server storage & Video Vault active."
+          );
+          if (showNotice) {
+            setError(
+              "Cloud Firestore could not be reached from your current network. Generated videos remain safely saved on the server and in your local Video Vault."
+            );
+          }
+        } else {
+          console.error("Failed to hydrate saved Shorts library:", err);
+          if (showNotice) {
+            setError(
+              err instanceof Error
+                ? err.message
+                : "Failed to sync generated videos to Firestore."
+            );
+          }
+        }
+      } finally {
+        setCloudSyncing(false);
+      }
+    },
+    [authReady, user, enrichStateWithVault, syncCompletedJobsToFirestore]
+  );
+
+  // Rehydrate server & local state from Firestore + IndexedDB Video Vault on boot / Google Sign-In
+  useEffect(() => {
+    if (!authReady) return;
+    const syncKey = user?.uid || "local_vault_only";
+    if (didInitialHydrateRef.current === syncKey) return;
+    didInitialHydrateRef.current = syncKey;
+    void runCloudHydrationAndSync(false);
+  }, [authReady, user, runCloudHydrationAndSync]);
 
   useEffect(() => {
     const isRunning = Boolean(data?.activeJobNumber);
@@ -431,6 +560,38 @@ export function ShortsStudio() {
     executeGenerateVideo(job.videoNumber, false);
   };
 
+  const handleRestoreMp4 = async (videoNumber: number) => {
+    setError(null);
+    setNotice(null);
+    setSelectedVideoNum(videoNumber);
+    setMutating(true);
+    try {
+      const res = await fetch(`/api/shorts/restore-mp4/${videoNumber}`, {
+        method: "POST",
+      });
+      const json = (await res.json()) as ShortsDashboardState & {
+        error?: string;
+      };
+      if (!res.ok) {
+        throw new Error(json.error || `Failed to restore Video #${videoNumber} MP4.`);
+      }
+      const enriched = await enrichStateWithVault(json);
+      setData(enriched);
+      setNotice(
+        `Restoring MP4 for Video #${String(videoNumber).padStart(
+          2,
+          "0"
+        )} using its saved Firestore script.`
+      );
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Failed to restore MP4 file."
+      );
+    } finally {
+      setMutating(false);
+    }
+  };
+
   const handleApproveVideo = async (
     videoNumber: number,
     enableSchedule = false
@@ -450,14 +611,27 @@ export function ShortsStudio() {
       if (!res.ok) throw new Error(json.error || "Approval failed.");
       const enriched = await enrichStateWithVault(json);
       setData(enriched);
-      if (user && user.emailVerified) {
-        const approvedJob = enriched.jobs.find(
-          (j) => j.videoNumber === videoNumber
-        );
-        if (approvedJob) {
-          await saveShortToFirestore(user, approvedJob);
+      if (user && user.emailVerified && Date.now() >= cloudOfflineUntilRef.current) {
+        try {
+          const approvedJob = enriched.jobs.find(
+            (j) => j.videoNumber === videoNumber
+          );
+          if (approvedJob) {
+            await saveShortToFirestore(user, approvedJob);
+            syncedFingerprintRef.current.set(
+              approvedJob.videoNumber,
+              getJobSyncFingerprint(approvedJob)
+            );
+          }
+          await saveScheduleConfigToFirestore(user, enriched.schedule);
+        } catch (cloudErr) {
+          if (isFirestoreOfflineError(cloudErr)) {
+            cloudOfflineUntilRef.current = Date.now() + 60_000;
+            console.warn("Firestore offline; approval saved on server.");
+          } else {
+            throw cloudErr;
+          }
         }
-        await saveScheduleConfigToFirestore(user, enriched.schedule);
       }
       setNotice(
         enableSchedule
@@ -490,8 +664,17 @@ export function ShortsStudio() {
       if (!res.ok) throw new Error(json.error || "Schedule update failed.");
       const enriched = await enrichStateWithVault(json);
       setData(enriched);
-      if (user && user.emailVerified) {
-        await saveScheduleConfigToFirestore(user, enriched.schedule);
+      if (user && user.emailVerified && Date.now() >= cloudOfflineUntilRef.current) {
+        try {
+          await saveScheduleConfigToFirestore(user, enriched.schedule);
+        } catch (cloudErr) {
+          if (isFirestoreOfflineError(cloudErr)) {
+            cloudOfflineUntilRef.current = Date.now() + 60_000;
+            console.warn("Firestore offline; schedule saved on server.");
+          } else {
+            throw cloudErr;
+          }
+        }
       }
       setNotice("Daily production schedule updated.");
     } catch (err) {
@@ -506,20 +689,35 @@ export function ShortsStudio() {
   const handleDownloadMp4 = async (job: ShortsVideoJob) => {
     if (!job.mp4Url && !job.vaultSaved) return;
     setError(null);
+    setReadyDownload(null);
     setDownloadingKey(job.outputFilename);
     try {
-      await downloadShortMp4WithVault(
+      const cached = vaultUrlsRef.current.get(job.videoNumber);
+      const instantUrl =
+        cached && (!job.fileSizeBytes || cached.fileSizeBytes === job.fileSizeBytes)
+          ? cached.mp4Url
+          : job.mp4Url;
+
+      const res = await downloadShortMp4WithVault(
         job.videoNumber,
-        job.mp4Url,
+        instantUrl,
         job.outputFilename,
         {
           durationSec: job.durationSec,
           width: job.width,
           height: job.height,
+          fileSizeBytes: job.fileSizeBytes,
+          directServerUrl:
+            job.mp4Url && job.mp4Url.startsWith("/storage/") ? job.mp4Url : null,
         }
       );
+      setReadyDownload({
+        filename: job.outputFilename,
+        blobUrl: res.readyBlobUrl,
+        directUrl: res.directServerUrl,
+      });
       setNotice(
-        `Downloaded ${job.outputFilename} alone (single MP4 video file, no ZIP). Also saved in this browser's Video Vault.`
+        `Prepared ${job.outputFilename} (single MP4 file, no ZIP). If your browser didn't start saving automatically, tap "Save MP4 Now" below.`
       );
     } catch (err) {
       setError(
@@ -992,28 +1190,41 @@ export function ShortsStudio() {
               {user ? (
                 <span>
                   {cloudSyncing
-                    ? "Syncing cloud library..."
-                    : `Cloud Library synced (${user.email || user.displayName}) · Already-generated videos are skipped automatically`}
+                    ? "Syncing with Firestore..."
+                    : `Firestore Synced (${user.email || user.displayName}) · ${cloudSavedCount} videos persisted across sessions`}
                 </span>
               ) : (
                 <span>
-                  Sign in with Google to save your generated Shorts list &amp; schedule across server restarts
+                  {stats.readyCount > 0
+                    ? `${stats.readyCount} generated videos ready — sign in with Google to store them in Firestore across sessions & refreshes`
+                    : "Sign in with Google to persist all generated videos & schedules in Firestore across sessions"}
                 </span>
               )}
             </span>
           </div>
 
-          {authReady && !user && (
-            <StudioButton
-              variant="secondary"
-              size="sm"
-              loading={authBusy}
-              icon={<LogIn className="w-3.5 h-3.5 text-[#15803d]" aria-hidden="true" />}
-              onClick={() => signIn()}
-            >
-              Sign in with Google
-            </StudioButton>
-          )}
+          {authReady &&
+            (user ? (
+              <StudioButton
+                variant="secondary"
+                size="sm"
+                loading={cloudSyncing}
+                icon={<RefreshCw className="w-3.5 h-3.5 text-[#15803d]" aria-hidden="true" />}
+                onClick={() => void runCloudHydrationAndSync(true)}
+              >
+                Sync to Firestore
+              </StudioButton>
+            ) : (
+              <StudioButton
+                variant="secondary"
+                size="sm"
+                loading={authBusy}
+                icon={<LogIn className="w-3.5 h-3.5 text-[#15803d]" aria-hidden="true" />}
+                onClick={() => signIn()}
+              >
+                Sign in with Google
+              </StudioButton>
+            ))}
         </div>
 
         {(error || authError) && (
@@ -1025,6 +1236,42 @@ export function ShortsStudio() {
               clearAuthError();
             }}
           />
+        )}
+
+        {readyDownload && (
+          <div className="rounded-lg border border-[#bbf7d0] bg-[#f0fdf4] px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+            <span className="font-medium text-[#166534] truncate">
+              Ready to save: <span className="font-mono">{readyDownload.filename}</span>
+            </span>
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <a
+                href={readyDownload.blobUrl}
+                download={readyDownload.filename}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-[#15803d] hover:bg-[#166534] text-white font-semibold"
+              >
+                <Download className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Save MP4 Now</span>
+              </a>
+              {readyDownload.directUrl && (
+                <a
+                  href={readyDownload.directUrl}
+                  download={readyDownload.filename}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md border border-[#bbf7d0] bg-white hover:bg-[#ecfdf5] text-[#15803d] font-semibold"
+                >
+                  Open Direct Link
+                </a>
+              )}
+              <button
+                type="button"
+                onClick={() => setReadyDownload(null)}
+                className="text-[#166534] hover:underline px-1 cursor-pointer bg-transparent border-0"
+              >
+                Dismiss
+              </button>
+            </div>
+          </div>
         )}
         {notice && (
           <ToastBanner
@@ -1595,6 +1842,7 @@ export function ShortsStudio() {
               onRequestGenerate={handleRequestGenerate}
               onApprove={handleApproveVideo}
               onDownloadMp4={handleDownloadMp4}
+              onRestoreMp4={handleRestoreMp4}
               onOpenTheater={openTheaterModal}
             />
           )}
@@ -1626,6 +1874,7 @@ export function ShortsStudio() {
               onRequestGenerate={handleRequestGenerate}
               onApprove={handleApproveVideo}
               onDownloadMp4={handleDownloadMp4}
+              onRestoreMp4={handleRestoreMp4}
               onOpenTheater={openTheaterModal}
               onCloseMobile={() => setMobileDetailOpen(false)}
             />
@@ -1659,6 +1908,8 @@ export function ShortsStudio() {
         onRequestGenerate={handleRequestGenerate}
         onApprove={handleApproveVideo}
         onDownloadMp4={handleDownloadMp4}
+        onRestoreMp4={handleRestoreMp4}
+        readyDownload={readyDownload}
         onClose={() => setPreviewModalOpen(false)}
       />
 

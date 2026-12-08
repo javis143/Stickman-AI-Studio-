@@ -2,14 +2,14 @@
 
 ## 1. Data Invariants
 1. **Strict Ownership & Email Verification**: All data under `/users/{userId}` belongs strictly to the authenticated creator (`request.auth.uid == userId`) whose Google Sign-In email is verified (`request.auth.token.email_verified == true`).
-2. **Master Gate Parent Integrity**: No subcollection record (`/private/profile`, `/shortsConfig/settings`, `/shorts/{videoId}`) may be created or updated unless the parent `/users/{userId}` anchor document exists and matches `uid == request.auth.uid`.
-3. **PII Isolation**: User email is stored exclusively in `/users/{userId}/private/profile`, never in `/users/{userId}` or `/shorts/{videoId}`.
-4. **No Binary Video Blobs in Firestore**: `/users/{userId}/shorts/{videoId}` stores only bounded script, scene metadata (max 8 scenes), QA results (max 15 checks), and probe numbers. MP4 files stay in IndexedDB (`javi_shorts_vault`).
+2. **Master Gate Parent Integrity**: No subcollection record (`/private/profile`, `/shortsConfig/settings`, `/shorts/{videoId}`, `/projects/{projectId}`) may be created or updated unless the parent `/users/{userId}` anchor document exists and matches `uid == request.auth.uid`.
+3. **PII Isolation**: User email is stored exclusively in `/users/{userId}/private/profile`, never in `/users/{userId}`, `/shorts/{videoId}`, or `/projects/{projectId}`.
+4. **No Binary Video Blobs in Firestore**: `/users/{userId}/shorts/{videoId}` and `/users/{userId}/projects/{projectId}` store only bounded script, scene metadata (max 8 short scenes / max 24 project scenes), QA results (max 15 checks), and probe numbers. MP4 files stay in IndexedDB (`javi_shorts_vault`) / server disk.
 5. **Duplicate & Terminal State Protection**:
-   - Once a video reaches `status == 'approved'`, it is terminally locked against content overwrites or deletions in Firestore.
-   - `ownerId`, `videoNumber`, and `createdAt` are immutable after creation.
+   - Once a Short reaches `status == 'approved'`, it is terminally locked against content overwrites or deletions in Firestore.
+   - `ownerId`, `videoNumber`/`id`, and `createdAt` are immutable after creation.
    - `createdAt` and `updatedAt` are strictly validated against `request.time`.
-6. **Zero Query Trust & No Deletes**: Blanket `list` on `/users` and `/private` is forbidden; `/shorts` and `/shortsConfig` enforce `resource.data.ownerId == request.auth.uid` on `list`. `delete` is disabled across all collections.
+6. **Zero Query Trust & Strict Delete Rules**: Blanket `list` on `/users` and `/private` is forbidden; `/shorts`, `/shortsConfig`, and `/projects` enforce `resource.data.ownerId == request.auth.uid` on `list`. `delete` is disabled on `/users`, `/private`, `/shortsConfig`, and `/shorts`, and strictly restricted to verified owner on `/projects`.
 
 ## 2. The "Dirty Dozen" Attack Payloads (Must Return `PERMISSION_DENIED`)
 1. **Unauthenticated Read**: `get(/users/userA/shorts/v_01)` with `auth = null`.

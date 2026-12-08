@@ -42,21 +42,31 @@ function resolveMimeType(filename: string, responseContentType: string): string 
   return responseContentType || "application/octet-stream";
 }
 
-export function triggerBlobDownload(blob: Blob, filename: string): void {
-  const blobUrl = window.URL.createObjectURL(blob);
-
+function triggerAnchorDownload(href: string, filename: string): void {
   const a = document.createElement("a");
-  a.style.display = "none";
-  a.href = blobUrl;
+  a.style.position = "fixed";
+  a.style.left = "-9999px";
+  a.style.top = "0";
+  a.style.opacity = "0";
+  a.style.pointerEvents = "none";
+  a.href = href;
   a.download = filename;
+  a.rel = "noopener";
   document.body.appendChild(a);
   a.click();
-  document.body.removeChild(a);
+  setTimeout(() => {
+    a.remove();
+  }, 1500);
+}
+
+export function triggerBlobDownload(blob: Blob, filename: string): void {
+  const blobUrl = window.URL.createObjectURL(blob);
+  triggerAnchorDownload(blobUrl, filename);
 
   // Keep blob URL alive long enough for Android Chrome's download writer to finish
   setTimeout(() => {
     window.URL.revokeObjectURL(blobUrl);
-  }, 60000);
+  }, 120000);
 }
 
 export async function downloadVideoOrAsset(
@@ -64,16 +74,12 @@ export async function downloadVideoOrAsset(
   filename: string
 ): Promise<void> {
   if (storageUrl.startsWith("blob:")) {
-    const blobRes = await fetch(storageUrl);
-    if (!blobRes.ok) {
-      throw new Error(`Could not read cached video for ${filename}.`);
-    }
-    const blob = await blobRes.blob();
-    triggerBlobDownload(blob, filename);
+    // Trigger synchronously when we already hold a blob URL so user gesture never expires
+    triggerAnchorDownload(storageUrl, filename);
     return;
   }
 
-  // Prefer direct static /storage/... URL first when available, or /api/download
+  // Prefer direct static /storage/... URL via /api/download attachment route
   const endpoint = getDownloadUrl(storageUrl, filename);
 
   // IMPORTANT: Send session cookies ("same-origin") so Cloud Run / AI Studio auth proxy
@@ -87,7 +93,7 @@ export async function downloadVideoOrAsset(
   const ct = (res.headers.get("content-type") || "").toLowerCase();
   if (ct.includes("text/html")) {
     throw new Error(
-      "Your browser blocked the studio session cookie for this file download. Open the app directly in a new Chrome tab and tap Download MP4 Alone."
+      "Your browser blocked the studio session cookie for this file download. Open the app directly in a new Chrome tab or tap 'Save .mp4 file' to download directly."
     );
   }
 
@@ -115,11 +121,29 @@ export async function downloadShortMp4WithVault(
     durationSec?: number | null;
     width?: number | null;
     height?: number | null;
+    fileSizeBytes?: number | null;
   }
 ): Promise<{ savedToVault: boolean }> {
+  // 0. If caller already holds a ready blob URL, trigger synchronously with zero awaits
+  if (mp4Url && mp4Url.startsWith("blob:")) {
+    triggerAnchorDownload(mp4Url, outputFilename);
+    return { savedToVault: true };
+  }
+
   const { getVideoFromVault, saveVideoToVault } = await import("./videoVault");
 
-  // 1. Prefer server /storage file when available so we also refresh vault if missing
+  // 1. Check IndexedDB Video Vault first if it matches the latest file size (keeps user gesture active!)
+  const existingVault = await getVideoFromVault(videoNumber);
+  if (
+    existingVault?.mp4Blob &&
+    existingVault.outputFilename === outputFilename &&
+    (!meta?.fileSizeBytes || existingVault.fileSizeBytes === meta.fileSizeBytes)
+  ) {
+    triggerBlobDownload(existingVault.mp4Blob, outputFilename);
+    return { savedToVault: true };
+  }
+
+  // 2. Otherwise fetch from server /api/download and cache to vault in background
   if (mp4Url && !mp4Url.startsWith("blob:")) {
     try {
       const endpoint = getDownloadUrl(mp4Url, outputFilename);
@@ -131,51 +155,47 @@ export async function downloadShortMp4WithVault(
       const ct = (res.headers.get("content-type") || "").toLowerCase();
       if (ct.includes("text/html")) {
         throw new Error(
-          "Your browser blocked the studio session cookie for this file download. Open the app directly in a new Chrome tab and tap Download MP4 Alone."
+          "Your browser blocked the studio session cookie for this file download. Open the app directly in a new Chrome tab or tap 'Save .mp4 file' to download directly."
         );
       }
-      if (res.ok) {
-        const buffer = await res.arrayBuffer();
-        if (!hasValidMagicBytes(buffer, outputFilename)) {
-          throw new Error(
-            `Downloaded payload for ${outputFilename} was not a valid MP4 file.`
-          );
-        }
-        const blob = new Blob([buffer], { type: "video/mp4" });
-        await saveVideoToVault({
-          videoNumber,
-          outputFilename,
-          mp4Blob: blob,
-          durationSec: meta?.durationSec ?? null,
-          width: meta?.width ?? null,
-          height: meta?.height ?? null,
-          fileSizeBytes: blob.size,
-          savedAt: new Date().toISOString(),
-        }).catch(() => {});
-        triggerBlobDownload(blob, outputFilename);
-        return { savedToVault: true };
+      if (!res.ok) {
+        throw new Error(`Could not download ${outputFilename} (HTTP ${res.status}).`);
       }
+
+      const buffer = await res.arrayBuffer();
+      if (!hasValidMagicBytes(buffer, outputFilename)) {
+        throw new Error(
+          `Downloaded payload for ${outputFilename} was not a valid MP4 file.`
+        );
+      }
+      const blob = new Blob([buffer], { type: "video/mp4" });
+      // Trigger download immediately before background IndexedDB persistence
+      triggerBlobDownload(blob, outputFilename);
+
+      void saveVideoToVault({
+        videoNumber,
+        outputFilename,
+        mp4Blob: blob,
+        durationSec: meta?.durationSec ?? null,
+        width: meta?.width ?? null,
+        height: meta?.height ?? null,
+        fileSizeBytes: blob.size,
+        savedAt: new Date().toISOString(),
+      }).catch(() => {});
+
+      return { savedToVault: true };
     } catch (err) {
-      // Fall through to IndexedDB vault if server returned 404 or network failed
-      const vaultFallback = await getVideoFromVault(videoNumber);
-      if (vaultFallback?.mp4Blob) {
-        triggerBlobDownload(vaultFallback.mp4Blob, outputFilename);
+      if (existingVault?.mp4Blob) {
+        triggerBlobDownload(existingVault.mp4Blob, outputFilename);
         return { savedToVault: true };
       }
       throw err;
     }
   }
 
-  // 2. Serve directly from IndexedDB Video Vault (e.g. after server container restart)
-  const vaultEntry = await getVideoFromVault(videoNumber);
-  if (vaultEntry?.mp4Blob) {
-    triggerBlobDownload(vaultEntry.mp4Blob, outputFilename);
+  if (existingVault?.mp4Blob) {
+    triggerBlobDownload(existingVault.mp4Blob, outputFilename);
     return { savedToVault: true };
-  }
-
-  if (mp4Url && mp4Url.startsWith("blob:")) {
-    await downloadVideoOrAsset(mp4Url, outputFilename);
-    return { savedToVault: false };
   }
 
   throw new Error(

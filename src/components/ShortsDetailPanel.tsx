@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import { useState } from "react";
 import type { ShortsScheduleConfig, ShortsVideoJob } from "../types/studio";
+import { getDownloadUrl } from "../utils/download";
 import { ShortsPreviewPlayer } from "./ShortsPreviewPlayer";
 import {
   ShortsStatusIndicator,
@@ -32,6 +33,7 @@ interface ShortsDetailPanelProps {
   onRequestGenerate: (job: ShortsVideoJob) => void;
   onApprove: (videoNumber: number, enableSchedule: boolean) => void;
   onDownloadMp4: (job: ShortsVideoJob) => void;
+  onRestoreMp4?: (videoNumber: number) => void;
   onOpenTheater?: (videoNumber: number, onlyRendered?: boolean) => void;
   onCloseMobile?: () => void;
 }
@@ -51,6 +53,7 @@ export function ShortsDetailPanel({
   onRequestGenerate,
   onApprove,
   onDownloadMp4,
+  onRestoreMp4,
   onOpenTheater,
   onCloseMobile,
 }: ShortsDetailPanelProps) {
@@ -218,14 +221,24 @@ export function ShortsDetailPanel({
                       {job.outputFilename}
                     </span>
                     <span aria-hidden="true">·</span>
-                    <button
-                      type="button"
-                      disabled={downloadingKey === job.outputFilename}
-                      onClick={() => onDownloadMp4(job)}
-                      className="font-medium text-[#15803d] hover:underline cursor-pointer bg-transparent border-0 p-0"
-                    >
-                      Save .mp4 file
-                    </button>
+                    {job.mp4Url.startsWith("/storage/") ? (
+                      <a
+                        href={getDownloadUrl(job.mp4Url, job.outputFilename)}
+                        download={job.outputFilename}
+                        className="font-medium text-[#15803d] hover:underline"
+                      >
+                        Save .mp4 file
+                      </a>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={downloadingKey === job.outputFilename}
+                        onClick={() => onDownloadMp4(job)}
+                        className="font-medium text-[#15803d] hover:underline cursor-pointer bg-transparent border-0 p-0"
+                      >
+                        Save .mp4 file
+                      </button>
+                    )}
                   </div>
                   {job.status === "approved" ? (
                     <span className="inline-flex items-center gap-1 font-semibold text-[#15803d]">
@@ -274,6 +287,18 @@ export function ShortsDetailPanel({
                     Theater View
                   </StudioButton>
                 )}
+                {onRestoreMp4 && job.scenes.length >= 3 && (
+                  <StudioButton
+                    variant="primary"
+                    size="md"
+                    disabled={mutating || isBusy}
+                    loading={isActiveNow}
+                    icon={<RotateCcw className="w-4 h-4" aria-hidden="true" />}
+                    onClick={() => onRestoreMp4(job.videoNumber)}
+                  >
+                    Restore MP4 from Saved Script
+                  </StudioButton>
+                )}
                 {job.status !== "approved" && (
                   <StudioButton
                     variant="secondary"
@@ -283,7 +308,7 @@ export function ShortsDetailPanel({
                     icon={<RotateCcw className="w-4 h-4" aria-hidden="true" />}
                     onClick={() => onRequestGenerate(job)}
                   >
-                    Re-render MP4 on This Device
+                    Regenerate New Script &amp; MP4
                   </StudioButton>
                 )}
               </div>

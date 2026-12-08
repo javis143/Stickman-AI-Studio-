@@ -526,7 +526,11 @@ async function createApp() {
           if (typeof raw.researchSummary === "string") {
             job.researchSummary = raw.researchSummary;
           }
-          if (Array.isArray(raw.scenes) && raw.scenes.length > 0 && job.scenes.length === 0) {
+          if (
+            Array.isArray(raw.scenes) &&
+            raw.scenes.length > 0 &&
+            (job.scenes.length === 0 || (!localCompleted && incomingCompleted))
+          ) {
             job.scenes = raw.scenes as typeof job.scenes;
           }
           if (typeof raw.durationSec === "number") job.durationSec = raw.durationSec;
@@ -649,6 +653,45 @@ async function createApp() {
     runShortProductionJob(videoNumber, { force }).catch((err) => {
       console.log(
         `[JAVI Shorts] Video #${videoNumber} halted:`,
+        err instanceof Error ? err.message : err
+      );
+    });
+    res.status(202).json({ accepted: true, videoNumber, ...getShortsDashboardState() });
+  });
+
+  app.post("/api/shorts/restore-mp4/:videoNumber", (req, res) => {
+    const videoNumber = Number(req.params.videoNumber);
+    if (!Number.isInteger(videoNumber) || videoNumber < 1 || videoNumber > 60) {
+      res.status(400).json({ error: "Video number must be between 1 and 60." });
+      return;
+    }
+
+    const currentActive = getActiveShortsJobNumber();
+    if (currentActive !== null) {
+      res.status(409).json({
+        error: `Video #${String(currentActive).padStart(
+          2,
+          "0"
+        )} is currently running. Wait for it to finish before restoring another.`,
+      });
+      return;
+    }
+
+    const state = loadShortsState();
+    const existingJob = state.jobs.find((j) => j.videoNumber === videoNumber);
+    if (!existingJob || existingJob.scenes.length < 3) {
+      res.status(400).json({
+        error: `Video #${String(videoNumber).padStart(
+          2,
+          "0"
+        )} does not have a saved script to restore from yet.`,
+      });
+      return;
+    }
+
+    runShortProductionJob(videoNumber, { restoreMp4Only: true }).catch((err) => {
+      console.log(
+        `[JAVI Shorts] Restore MP4 #${videoNumber} halted:`,
         err instanceof Error ? err.message : err
       );
     });

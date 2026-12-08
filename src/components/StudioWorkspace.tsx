@@ -1355,16 +1355,20 @@ export function StudioWorkspace({
           {project.lastRender?.mp4Url && !isRendering ? (
             <button
               type="button"
+              disabled={isDownloadingKey === "header_mp4"}
               onClick={() =>
-                downloadVideoOrAsset(
+                void handleDownloadAsset(
                   project.lastRender!.mp4Url,
-                  toSafeFilename(project.name, "mp4")
-                ).catch(() => {})
+                  toSafeFilename(project.name, "mp4"),
+                  "header_mp4"
+                )
               }
               className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 rounded-lg transition-colors cursor-pointer whitespace-nowrap"
             >
               <Download className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>Download MP4</span>
+              <span>
+                {isDownloadingKey === "header_mp4" ? "Downloading..." : "Download MP4"}
+              </span>
             </button>
           ) : (
             <button
@@ -2703,22 +2707,24 @@ export function StudioWorkspace({
                     <div className="flex flex-wrap gap-2">
                       <button
                         type="button"
+                        disabled={isDownloadingKey === "render_mp4"}
                         onClick={() =>
-                          downloadVideoOrAsset(
+                          void handleDownloadAsset(
                             project.lastRender!.mp4Url,
-                            toSafeFilename(project.name, "mp4")
-                          ).catch(() => {})
+                            toSafeFilename(project.name, "mp4"),
+                            "render_mp4"
+                          )
                         }
                         className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 rounded-lg cursor-pointer"
                       >
                         <Download className="w-3.5 h-3.5" aria-hidden="true" />
                         <span>
-                          Download MP4 (
-                          {(
-                            project.lastRender.probe.fileSizeBytes /
-                            (1024 * 1024)
-                          ).toFixed(1)}{" "}
-                          MB)
+                          {isDownloadingKey === "render_mp4"
+                            ? "Downloading..."
+                            : `Download MP4 (${(
+                                project.lastRender.probe.fileSizeBytes /
+                                (1024 * 1024)
+                              ).toFixed(1)} MB)`}
                         </span>
                       </button>
                       {project.lastRender.thumbnailUrl && (

@@ -8,7 +8,12 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { auth, signInWithGoogle, signOutUser } from "../lib/firebase";
+import {
+  auth,
+  isFirestoreOfflineError,
+  signInWithGoogle,
+  signOutUser,
+} from "../lib/firebase";
 import { ensureUserAccountDocs } from "../services/shortsFirestore";
 
 interface FirebaseContextValue {
@@ -46,7 +51,13 @@ export function FirebaseProvider({ children }: { children: ReactNode }) {
         try {
           await ensureUserAccountDocs(nextUser);
         } catch (err) {
-          console.error("Failed to ensure user account docs:", err);
+          if (isFirestoreOfflineError(err)) {
+            console.warn(
+              "Firestore unreachable during auth restore; skipping initial user doc check."
+            );
+          } else {
+            console.error("Failed to ensure user account docs:", err);
+          }
         }
       }
     });

@@ -1,6 +1,7 @@
 import type { User } from "firebase/auth";
 import {
   collection,
+  deleteDoc,
   doc,
   getDoc,
   getDocs,
@@ -13,6 +14,9 @@ import {
 } from "firebase/firestore";
 import { OperationType, db, handleFirestoreError } from "../lib/firebase";
 import type {
+  CaptionCue,
+  Project,
+  Scene,
   ShortsQaCheck,
   ShortsScenePlan,
   ShortsScheduleConfig,
@@ -121,52 +125,75 @@ export function isPersistableStatus(
   );
 }
 
+const ensureUserInFlight = new Map<string, Promise<void>>();
+const confirmedAccountDocs = new Set<string>();
+
 export async function ensureUserAccountDocs(user: User): Promise<void> {
-  const userPath = `users/${user.uid}`;
-  const userRef = doc(db, "users", user.uid);
-
-  let userSnap;
-  try {
-    userSnap = await getDoc(userRef);
-  } catch (error) {
-    handleFirestoreError(error, OperationType.GET, userPath);
+  if (confirmedAccountDocs.has(user.uid)) {
+    return;
   }
 
-  if (!userSnap.exists()) {
-    try {
-      await setDoc(userRef, {
-        uid: user.uid,
-        displayName: (user.displayName || "JAVI Creator").slice(0, 120),
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-    } catch (error) {
-      handleFirestoreError(error, OperationType.CREATE, userPath);
-    }
+  const existingPromise = ensureUserInFlight.get(user.uid);
+  if (existingPromise) {
+    return existingPromise;
   }
 
-  if (user.email) {
-    const profilePath = `users/${user.uid}/private/profile`;
-    const profileRef = doc(db, "users", user.uid, "private", "profile");
-    let profileSnap;
+  const run = (async () => {
+    const userPath = `users/${user.uid}`;
+    const userRef = doc(db, "users", user.uid);
+
+    let userSnap;
     try {
-      profileSnap = await getDoc(profileRef);
+      userSnap = await getDoc(userRef);
     } catch (error) {
-      handleFirestoreError(error, OperationType.GET, profilePath);
+      handleFirestoreError(error, OperationType.GET, userPath);
     }
 
-    if (!profileSnap.exists()) {
+    if (!userSnap.exists()) {
       try {
-        await setDoc(profileRef, {
-          ownerId: user.uid,
-          email: user.email.slice(0, 254),
+        await setDoc(userRef, {
+          uid: user.uid,
+          displayName: (user.displayName || "JAVI Creator").slice(0, 120),
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         });
       } catch (error) {
-        handleFirestoreError(error, OperationType.CREATE, profilePath);
+        handleFirestoreError(error, OperationType.CREATE, userPath);
       }
     }
+
+    if (user.email) {
+      const profilePath = `users/${user.uid}/private/profile`;
+      const profileRef = doc(db, "users", user.uid, "private", "profile");
+      let profileSnap;
+      try {
+        profileSnap = await getDoc(profileRef);
+      } catch (error) {
+        handleFirestoreError(error, OperationType.GET, profilePath);
+      }
+
+      if (!profileSnap.exists()) {
+        try {
+          await setDoc(profileRef, {
+            ownerId: user.uid,
+            email: user.email.slice(0, 254),
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        } catch (error) {
+          handleFirestoreError(error, OperationType.CREATE, profilePath);
+        }
+      }
+    }
+
+    confirmedAccountDocs.add(user.uid);
+  })();
+
+  ensureUserInFlight.set(user.uid, run);
+  try {
+    await run;
+  } finally {
+    ensureUserInFlight.delete(user.uid);
   }
 }
 
@@ -249,7 +276,10 @@ export async function saveShortToFirestore(
       await updateDoc(docRef, {
         status: job.status,
         attempts: Math.max(0, Math.min(500, Math.round(job.attempts || 0))),
-        lastError: clampStr(job.lastError, 500),
+        lastError:
+          job.status === "ready_to_download" || job.status === "approved"
+            ? null
+            : clampStr(job.lastError, 500),
         scriptTitle: clampStr(job.scriptTitle, 200),
         hookSummary: clampStr(job.hookSummary, 600),
         researchSummary: clampStr(job.researchSummary, 4000),
@@ -287,7 +317,10 @@ export async function saveShortToFirestore(
       outputFilename: job.outputFilename.slice(0, 140),
       status: job.status,
       attempts: Math.max(0, Math.min(500, Math.round(job.attempts || 0))),
-      lastError: clampStr(job.lastError, 500),
+      lastError:
+        job.status === "ready_to_download" || job.status === "approved"
+          ? null
+          : clampStr(job.lastError, 500),
       scriptTitle: clampStr(job.scriptTitle, 200),
       hookSummary: clampStr(job.hookSummary, 600),
       researchSummary: clampStr(job.researchSummary, 4000),
@@ -369,5 +402,224 @@ export async function saveScheduleConfigToFirestore(
     });
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, docPath);
+  }
+}
+
+export interface SavedFirestoreProjectDoc {
+  ownerId: string;
+  id: string;
+  name: string;
+  topic: string;
+  audience: string;
+  mode: Project["mode"];
+  automationLevel: Project["automationLevel"];
+  aspectRatio: Project["aspectRatio"];
+  resolution: Project["resolution"];
+  fps: Project["fps"];
+  platform: Project["platform"];
+  visualStyle: Project["visualStyle"];
+  characterId: string;
+  ttsModel: Project["ttsModel"];
+  voiceName: Project["voiceName"];
+  voiceDirection: string;
+  musicMood: Project["musicMood"];
+  musicVolume: number;
+  captionStyle: Project["captionStyle"];
+  captionsEnabled: boolean;
+  scenes: Scene[];
+  captions: CaptionCue[];
+  researchSummary: string | null;
+  renderStatus: "draft" | "rendered";
+  lastRenderDurationSec: number | null;
+  lastRenderWidth: number | null;
+  lastRenderHeight: number | null;
+  lastRenderFileSizeBytes: number | null;
+  lastRenderAt: string | null;
+  clientUpdatedAt: string | null;
+}
+
+function sanitizeProjectId(rawId: string): string {
+  const clean = String(rawId || "proj_1")
+    .replace(/[^a-zA-Z0-9_\-]/g, "_")
+    .slice(0, 128);
+  return clean || "proj_1";
+}
+
+function sanitizeProjectScenesForFirestore(scenes: Scene[]): Scene[] {
+  return (Array.isArray(scenes) ? scenes : []).slice(0, 24).map((sc, idx) => ({
+    id: String(sc.id || `scene_${idx + 1}`).slice(0, 64),
+    order: typeof sc.order === "number" ? sc.order : idx + 1,
+    title: String(sc.title || `Scene ${idx + 1}`).slice(0, 160),
+    narration: String(sc.narration || "").slice(0, 1200),
+    durationSec: typeof sc.durationSec === "number" ? sc.durationSec : 5,
+    visualType: sc.visualType || "diagram_flow",
+    characterAction: sc.characterAction || "explaining",
+    characterEmotion: sc.characterEmotion || "happy",
+    cameraMotion: sc.cameraMotion || "static",
+    transition: sc.transition || "fade",
+    sfx: sc.sfx || "none",
+    sfxVolume:
+      typeof sc.sfxVolume === "number" && Number.isFinite(sc.sfxVolume)
+        ? Math.max(0, Math.min(1, sc.sfxVolume))
+        : 0.4,
+    headline: String(sc.headline || sc.title || "").slice(0, 200),
+    diagramLabels: (Array.isArray(sc.diagramLabels) ? sc.diagramLabels : [])
+      .slice(0, 8)
+      .map((l) => String(l).slice(0, 80)),
+    visualMetaphor: String(sc.visualMetaphor || "").slice(0, 300),
+    modelVideoPrompt: String(sc.modelVideoPrompt || "").slice(0, 500),
+    ...(sc.imagePrompt ? { imagePrompt: String(sc.imagePrompt).slice(0, 400) } : {}),
+    ...(sc.componentPhotoQuery
+      ? { componentPhotoQuery: String(sc.componentPhotoQuery).slice(0, 120) }
+      : {}),
+    ...(sc.imageMode ? { imageMode: sc.imageMode } : {}),
+    ...(sc.imageSourceLabel
+      ? { imageSourceLabel: String(sc.imageSourceLabel).slice(0, 120) }
+      : {}),
+    ...(typeof sc.audioDurationSec === "number"
+      ? { audioDurationSec: sc.audioDurationSec }
+      : {}),
+  }));
+}
+
+function sanitizeCaptionsForFirestore(captions: CaptionCue[]): CaptionCue[] {
+  return (Array.isArray(captions) ? captions : []).slice(0, 120).map((c, idx) => ({
+    id: String(c.id || `cap_${idx + 1}`).slice(0, 64),
+    sceneId: String(c.sceneId || "").slice(0, 64),
+    startSec: typeof c.startSec === "number" ? c.startSec : 0,
+    endSec: typeof c.endSec === "number" ? c.endSec : 1,
+    text: String(c.text || "").slice(0, 400),
+  }));
+}
+
+export async function loadUserProjectsFromFirestore(
+  uid: string
+): Promise<SavedFirestoreProjectDoc[]> {
+  const path = `users/${uid}/projects`;
+  try {
+    const q = query(
+      collection(db, "users", uid, "projects"),
+      where("ownerId", "==", uid),
+      limit(50)
+    );
+    const snap = await getDocs(q);
+    return snap.docs.map((d) => d.data() as SavedFirestoreProjectDoc);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function saveProjectToFirestore(
+  user: User,
+  project: Project
+): Promise<void> {
+  await ensureUserAccountDocs(user);
+
+  const projectId = sanitizeProjectId(project.id);
+  const docPath = `users/${user.uid}/projects/${projectId}`;
+  const docRef = doc(db, "users", user.uid, "projects", projectId);
+
+  let existingSnap;
+  try {
+    existingSnap = await getDoc(docRef);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, docPath);
+  }
+
+  const fps: 24 | 25 | 30 =
+    project.fps === 25 || project.fps === 30 ? project.fps : 24;
+  const aspectRatio: Project["aspectRatio"] =
+    project.aspectRatio === "16:9" || project.aspectRatio === "1:1"
+      ? project.aspectRatio
+      : "9:16";
+  const resolution: Project["resolution"] =
+    project.resolution === "720p" ? "720p" : "1080p";
+
+  const cleanName = (project.name || "").trim().slice(0, 160) || "Untitled Video";
+  const cleanTopic =
+    (project.topic || "").trim().slice(0, 300) || cleanName.slice(0, 300);
+  const rawVolume = Number(project.musicVolume ?? 0.2);
+  const safeMusicVolume = Number.isFinite(rawVolume)
+    ? Math.max(0, Math.min(1, rawVolume))
+    : 0.2;
+
+  const payload = {
+    name: cleanName,
+    topic: cleanTopic,
+    audience: ((project.audience || "").trim() || "General audience").slice(0, 200),
+    mode: String(project.mode || "code_engine").slice(0, 40),
+    automationLevel: String(project.automationLevel || "full_auto").slice(0, 40),
+    aspectRatio,
+    resolution,
+    fps,
+    platform: String(project.platform || "YouTube Shorts").slice(0, 40),
+    visualStyle: String(project.visualStyle || "minimal_line").slice(0, 64),
+    characterId: String(project.characterId || "char_javi").slice(0, 128),
+    ttsModel: String(project.ttsModel || "gemini-3.8-flash-lite-tts").slice(0, 64),
+    voiceName: String(project.voiceName || "Puck").slice(0, 40),
+    voiceDirection: String(project.voiceDirection || "").slice(0, 300),
+    musicMood: String(project.musicMood || "technology").slice(0, 40),
+    musicVolume: safeMusicVolume,
+    captionStyle: String(project.captionStyle || "bold_box").slice(0, 40),
+    captionsEnabled: Boolean(project.captionsEnabled),
+    scenes: sanitizeProjectScenesForFirestore(project.scenes),
+    captions: sanitizeCaptionsForFirestore(project.captions),
+    researchSummary: clampStr(project.researchSummary, 4000),
+    renderStatus: project.lastRender ? ("rendered" as const) : ("draft" as const),
+    lastRenderDurationSec:
+      typeof project.lastRender?.probe?.durationSec === "number"
+        ? project.lastRender.probe.durationSec
+        : null,
+    lastRenderWidth:
+      typeof project.lastRender?.probe?.width === "number"
+        ? Math.round(project.lastRender.probe.width)
+        : null,
+    lastRenderHeight:
+      typeof project.lastRender?.probe?.height === "number"
+        ? Math.round(project.lastRender.probe.height)
+        : null,
+    lastRenderFileSizeBytes:
+      typeof project.lastRender?.probe?.fileSizeBytes === "number"
+        ? Math.round(project.lastRender.probe.fileSizeBytes)
+        : null,
+    lastRenderAt: clampStr(project.lastRender?.renderedAt, 40),
+    clientUpdatedAt: clampStr(project.updatedAt || new Date().toISOString(), 40),
+  };
+
+  if (existingSnap.exists()) {
+    try {
+      await updateDoc(docRef, {
+        ...payload,
+        updatedAt: serverTimestamp(),
+      });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, docPath);
+    }
+    return;
+  }
+
+  try {
+    await setDoc(docRef, {
+      ownerId: user.uid,
+      id: projectId,
+      ...payload,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, docPath);
+  }
+}
+
+export async function deleteProjectFromFirestore(
+  user: User,
+  rawProjectId: string
+): Promise<void> {
+  const projectId = sanitizeProjectId(rawProjectId);
+  const docPath = `users/${user.uid}/projects/${projectId}`;
+  try {
+    await deleteDoc(doc(db, "users", user.uid, "projects", projectId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, docPath);
   }
 }

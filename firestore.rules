@@ -147,6 +147,68 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
+    function isValidSavedProject(data, userId, projectId) {
+      return data.keys().hasAll([
+          'ownerId', 'id', 'name', 'topic', 'audience', 'mode', 'automationLevel',
+          'aspectRatio', 'resolution', 'fps', 'platform', 'visualStyle', 'characterId',
+          'ttsModel', 'voiceName', 'voiceDirection', 'musicMood', 'musicVolume',
+          'captionStyle', 'captionsEnabled', 'scenes', 'captions', 'renderStatus',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId', 'id', 'name', 'topic', 'audience', 'mode', 'automationLevel',
+          'aspectRatio', 'resolution', 'fps', 'platform', 'visualStyle', 'characterId',
+          'ttsModel', 'voiceName', 'voiceDirection', 'musicMood', 'musicVolume',
+          'captionStyle', 'captionsEnabled', 'scenes', 'captions', 'researchSummary',
+          'renderStatus', 'lastRenderDurationSec', 'lastRenderWidth', 'lastRenderHeight',
+          'lastRenderFileSizeBytes', 'lastRenderAt', 'clientUpdatedAt',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 &&
+        data.ownerId == userId && data.ownerId == request.auth.uid &&
+        data.id is string && data.id.size() >= 1 && data.id.size() <= 128 &&
+        data.id == projectId &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 160 &&
+        data.topic is string && data.topic.size() >= 1 && data.topic.size() <= 300 &&
+        data.audience is string && data.audience.size() <= 200 &&
+        data.mode is string && data.mode.size() <= 40 &&
+        data.automationLevel is string && data.automationLevel.size() <= 40 &&
+        data.aspectRatio is string && data.aspectRatio in ['9:16', '16:9', '1:1'] &&
+        data.resolution is string && data.resolution in ['720p', '1080p'] &&
+        data.fps is int && (data.fps == 24 || data.fps == 25 || data.fps == 30) &&
+        data.platform is string && data.platform.size() <= 40 &&
+        data.visualStyle is string && data.visualStyle.size() <= 64 &&
+        data.characterId is string && data.characterId.size() <= 128 &&
+        data.ttsModel is string && data.ttsModel.size() <= 64 &&
+        data.voiceName is string && data.voiceName.size() <= 40 &&
+        data.voiceDirection is string && data.voiceDirection.size() <= 300 &&
+        data.musicMood is string && data.musicMood.size() <= 40 &&
+        data.musicVolume is number && data.musicVolume >= 0 && data.musicVolume <= 1 &&
+        data.captionStyle is string && data.captionStyle.size() <= 40 &&
+        data.captionsEnabled is bool &&
+        data.scenes is list && data.scenes.size() <= 24 &&
+        (data.scenes.size() == 0 || (
+          data.scenes[0] is map &&
+          data.scenes[0].id is string && data.scenes[0].id.size() <= 64 &&
+          data.scenes[0].title is string && data.scenes[0].title.size() <= 160
+        )) &&
+        data.captions is list && data.captions.size() <= 120 &&
+        (data.captions.size() == 0 || (
+          data.captions[0] is map &&
+          data.captions[0].text is string && data.captions[0].text.size() <= 400
+        )) &&
+        isOptionalString(data, 'researchSummary', 4000) &&
+        data.renderStatus is string && data.renderStatus in ['draft', 'rendered'] &&
+        isOptionalNumber(data, 'lastRenderDurationSec') &&
+        isOptionalNumber(data, 'lastRenderWidth') &&
+        isOptionalNumber(data, 'lastRenderHeight') &&
+        isOptionalNumber(data, 'lastRenderFileSizeBytes') &&
+        isOptionalString(data, 'lastRenderAt', 40) &&
+        isOptionalString(data, 'clientUpdatedAt', 40) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
     // 4. Collection Match Blocks
     match /users/{userId} {
       allow get: if isVerifiedOwner(userId) && isValidId(userId);
@@ -245,6 +307,37 @@ service cloud.firestore {
             )
           );
         allow delete: if false;
+      }
+
+      match /projects/{projectId} {
+        allow get: if isVerifiedOwner(userId) && isValidId(projectId);
+        allow list: if isVerifiedOwner(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isVerifiedOwner(userId) &&
+          isValidId(projectId) &&
+          isValidSavedProject(incoming(), userId, projectId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          hasValidParentUser(userId);
+        allow update: if isVerifiedOwner(userId) &&
+          isValidId(projectId) &&
+          isValidSavedProject(incoming(), userId, projectId) &&
+          hasValidParentUser(userId) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().id == existing().id &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'name', 'topic', 'audience', 'mode', 'automationLevel',
+            'aspectRatio', 'resolution', 'fps', 'platform', 'visualStyle', 'characterId',
+            'ttsModel', 'voiceName', 'voiceDirection', 'musicMood', 'musicVolume',
+            'captionStyle', 'captionsEnabled', 'scenes', 'captions', 'researchSummary',
+            'renderStatus', 'lastRenderDurationSec', 'lastRenderWidth', 'lastRenderHeight',
+            'lastRenderFileSizeBytes', 'lastRenderAt', 'clientUpdatedAt', 'updatedAt'
+          ]);
+        allow delete: if isVerifiedOwner(userId) &&
+          isValidId(projectId) &&
+          hasValidParentUser(userId) &&
+          existing().ownerId == request.auth.uid;
       }
     }
   }

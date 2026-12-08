@@ -28,6 +28,12 @@ interface ShortsPreviewModalProps {
   onRequestGenerate: (job: ShortsVideoJob) => void;
   onApprove: (videoNumber: number, enableSchedule: boolean) => void;
   onDownloadMp4: (job: ShortsVideoJob) => void;
+  onRestoreMp4?: (videoNumber: number) => void;
+  readyDownload?: {
+    filename: string;
+    blobUrl: string;
+    directUrl: string | null;
+  } | null;
   onClose: () => void;
 }
 
@@ -45,6 +51,8 @@ export function ShortsPreviewModal({
   onRequestGenerate,
   onApprove,
   onDownloadMp4,
+  onRestoreMp4,
+  readyDownload,
   onClose,
 }: ShortsPreviewModalProps) {
   const renderedJobs = jobs.filter((j) => Boolean(j.mp4Url));
@@ -271,6 +279,31 @@ export function ShortsPreviewModal({
                 >
                   Download Video Alone (MP4)
                 </StudioButton>
+
+                {readyDownload &&
+                  readyDownload.filename === currentJob.outputFilename && (
+                    <>
+                      <a
+                        href={readyDownload.blobUrl}
+                        download={readyDownload.filename}
+                        className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-[#ecfdf5] border border-[#15803d] text-[#15803d] text-xs font-semibold hover:bg-[#dcfce7]"
+                      >
+                        <Download className="w-3.5 h-3.5" aria-hidden="true" />
+                        <span>Save MP4 Now</span>
+                      </a>
+                      {readyDownload.directUrl && (
+                        <a
+                          href={readyDownload.directUrl}
+                          download={readyDownload.filename}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 px-2.5 py-2 rounded-lg border border-[#e3e4df] bg-white text-[#121316] text-xs font-medium hover:bg-[#f1f2ef]"
+                        >
+                          Direct Link
+                        </a>
+                      )}
+                    </>
+                  )}
               </div>
             </>
           ) : currentJob.status === "ready_to_download" ||
@@ -279,19 +312,32 @@ export function ShortsPreviewModal({
               <div className="text-xs text-[#15803d] font-medium">
                 Saved in Cloud Library ({currentJob.status === "approved" ? "Approved & Locked" : "Generated"}).
               </div>
-              {currentJob.status !== "approved" && (
-                <StudioButton
-                  variant="secondary"
-                  size="md"
-                  className="w-full sm:w-auto"
-                  disabled={mutating || isBusy}
-                  loading={isActiveNow}
-                  icon={<RotateCcw className="w-4 h-4" aria-hidden="true" />}
-                  onClick={() => onRequestGenerate(currentJob)}
-                >
-                  Re-render on This Device
-                </StudioButton>
-              )}
+              <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto justify-end">
+                {onRestoreMp4 && currentJob.scenes.length >= 3 && (
+                  <StudioButton
+                    variant="primary"
+                    size="md"
+                    disabled={mutating || isBusy}
+                    loading={isActiveNow}
+                    icon={<RotateCcw className="w-4 h-4" aria-hidden="true" />}
+                    onClick={() => onRestoreMp4(currentJob.videoNumber)}
+                  >
+                    Restore MP4 from Saved Script
+                  </StudioButton>
+                )}
+                {currentJob.status !== "approved" && (
+                  <StudioButton
+                    variant="secondary"
+                    size="md"
+                    disabled={mutating || isBusy}
+                    loading={isActiveNow}
+                    icon={<RotateCcw className="w-4 h-4" aria-hidden="true" />}
+                    onClick={() => onRequestGenerate(currentJob)}
+                  >
+                    Regenerate New MP4
+                  </StudioButton>
+                )}
+              </div>
             </>
           ) : (
             <>

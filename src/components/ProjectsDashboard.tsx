@@ -1,5 +1,6 @@
 import { Copy, Download, FileJson, FolderOpen, Plus, Search, Trash2 } from "lucide-react";
 import { useState } from "react";
+import { useFirebaseAuth } from "../contexts/FirebaseContext";
 import { PRODUCTION_PRESETS } from "../data/defaults";
 import type { Project, StickmanCharacter } from "../types/studio";
 import { getTotalProjectDuration } from "../utils/captions";
@@ -27,6 +28,7 @@ export function ProjectsDashboard({
   onCreateNew,
   onLoadLedTestProject,
 }: ProjectsDashboardProps) {
+  const { user } = useFirebaseAuth();
   const [query, setQuery] = useState("");
   const [ratioFilter, setRatioFilter] = useState<string>("all");
   const [pendingDeleteProject, setPendingDeleteProject] = useState<Project | null>(
@@ -123,6 +125,7 @@ export function ProjectsDashboard({
             </h2>
             <p className="text-xs text-[#6e737d] mt-0.5 font-mono tabular-nums">
               {projects.length} total projects · stored on server
+              {user ? " & Firestore" : " (sign in with Google to sync to Firestore)"}
             </p>
           </div>
 

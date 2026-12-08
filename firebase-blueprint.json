@@ -165,6 +165,91 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "SavedProject": {
+      "title": "SavedProject",
+      "description": "Persistent custom video project record (script, scenes, captions, research summary, and last render verification metadata). MP4 binary files remain on server/IndexedDB.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "topic": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "audience": { "type": "string", "maxLength": 200 },
+        "mode": { "type": "string", "maxLength": 40 },
+        "automationLevel": { "type": "string", "maxLength": 40 },
+        "aspectRatio": { "type": "string", "enum": ["9:16", "16:9", "1:1"] },
+        "resolution": { "type": "string", "enum": ["720p", "1080p"] },
+        "fps": { "type": "integer" },
+        "platform": { "type": "string", "maxLength": 40 },
+        "visualStyle": { "type": "string", "maxLength": 64 },
+        "characterId": { "type": "string", "maxLength": 128 },
+        "ttsModel": { "type": "string", "maxLength": 64 },
+        "voiceName": { "type": "string", "maxLength": 40 },
+        "voiceDirection": { "type": "string", "maxLength": 300 },
+        "musicMood": { "type": "string", "maxLength": 40 },
+        "musicVolume": { "type": "number" },
+        "captionStyle": { "type": "string", "maxLength": 40 },
+        "captionsEnabled": { "type": "boolean" },
+        "scenes": {
+          "type": "array",
+          "description": "Bounded storyboard scenes (max 24 scenes)."
+        },
+        "captions": {
+          "type": "array",
+          "description": "Bounded caption cues (max 120 cues)."
+        },
+        "researchSummary": { "type": "string", "maxLength": 4000 },
+        "renderStatus": {
+          "type": "string",
+          "enum": ["draft", "rendered"]
+        },
+        "lastRenderDurationSec": { "type": "number" },
+        "lastRenderWidth": { "type": "integer" },
+        "lastRenderHeight": { "type": "integer" },
+        "lastRenderFileSizeBytes": { "type": "integer" },
+        "lastRenderAt": { "type": "string", "maxLength": 40 },
+        "clientUpdatedAt": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerId",
+        "id",
+        "name",
+        "topic",
+        "audience",
+        "mode",
+        "automationLevel",
+        "aspectRatio",
+        "resolution",
+        "fps",
+        "platform",
+        "visualStyle",
+        "characterId",
+        "ttsModel",
+        "voiceName",
+        "voiceDirection",
+        "musicMood",
+        "musicVolume",
+        "captionStyle",
+        "captionsEnabled",
+        "scenes",
+        "captions",
+        "renderStatus",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -183,6 +268,10 @@
     "/users/{userId}/shorts/{videoId}": {
       "schema": { "$ref": "#/entities/SavedShortVideo" },
       "description": "Owner-only per-video saved generation records (`v_01` to `v_60`)."
+    },
+    "/users/{userId}/projects/{projectId}": {
+      "schema": { "$ref": "#/entities/SavedProject" },
+      "description": "Owner-only standalone custom video projects and their render/script metadata."
     }
   }
 }

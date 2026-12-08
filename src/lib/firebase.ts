@@ -16,14 +16,27 @@ import {
   doc,
   getDocFromServer,
   getFirestore,
+  initializeFirestore,
+  type Firestore,
 } from "firebase/firestore";
 import firebaseConfig from "../../firebase-applet-config.json";
 
 const app = getApps().length ? getApp() : initializeApp(firebaseConfig);
 
-export const db = firebaseConfig.firestoreDatabaseId
-  ? getFirestore(app, firebaseConfig.firestoreDatabaseId)
-  : getFirestore(app);
+function createFirestoreInstance(): Firestore {
+  const databaseId = firebaseConfig.firestoreDatabaseId || undefined;
+  try {
+    return initializeFirestore(
+      app,
+      { experimentalForceLongPolling: true },
+      databaseId
+    );
+  } catch {
+    return databaseId ? getFirestore(app, databaseId) : getFirestore(app);
+  }
+}
+
+export const db = createFirestoreInstance();
 
 function createAuthInstance(): Auth {
   try {
@@ -33,7 +46,6 @@ function createAuthInstance(): Auth {
         browserLocalPersistence,
         browserSessionPersistence,
       ],
-      popupRedirectResolver: browserPopupRedirectResolver,
     });
   } catch {
     return getAuth(app);
@@ -70,6 +82,23 @@ export interface FirestoreErrorInfo {
   };
 }
 
+export function isFirestoreOfflineError(error: unknown): boolean {
+  const msg =
+    error instanceof Error
+      ? error.message
+      : typeof error === "string"
+      ? error
+      : String(error || "");
+  const lower = msg.toLowerCase();
+  return (
+    lower.includes("the client is offline") ||
+    lower.includes("could not reach cloud firestore") ||
+    lower.includes("backend didn't respond") ||
+    lower.includes("unavailable") ||
+    lower.includes("network-request-failed")
+  );
+}
+
 export function handleFirestoreError(
   error: unknown,
   operationType: OperationType,
@@ -92,7 +121,11 @@ export function handleFirestoreError(
     operationType,
     path,
   };
-  console.error("Firestore Error: ", JSON.stringify(errInfo));
+  if (isFirestoreOfflineError(error)) {
+    console.warn("Firestore offline/unreachable: ", JSON.stringify(errInfo));
+  } else {
+    console.error("Firestore Error: ", JSON.stringify(errInfo));
+  }
   throw new Error(JSON.stringify(errInfo));
 }
 
@@ -104,7 +137,13 @@ async function testConnection() {
       error instanceof Error &&
       error.message.includes("the client is offline")
     ) {
-      console.error("Please check your Firebase configuration.");
+      if (typeof navigator !== "undefined" && navigator.onLine === false) {
+        console.warn("Firestore connection check skipped while device is offline.");
+      } else {
+        console.warn(
+          "Cloud Firestore backend was unreachable during startup check; running with local server & Video Vault persistence."
+        );
+      }
     }
   }
 }
@@ -129,16 +168,32 @@ export async function signInWithGoogle(): Promise<UserCredential> {
   }
 
   let onUnhandledRejection: ((ev: PromiseRejectionEvent) => void) | null = null;
+  let onCrossOriginScriptError: ((ev: ErrorEvent) => void) | null = null;
 
   const run = (async () => {
     let assertionCaught = false;
+    let scriptErrorCaught = false;
+
     onUnhandledRejection = (ev: PromiseRejectionEvent) => {
       if (isPopupAssertionRace(ev.reason)) {
         assertionCaught = true;
         ev.preventDefault();
       }
     };
+    onCrossOriginScriptError = (ev: ErrorEvent) => {
+      if (
+        ev.message === "Script error." &&
+        !ev.filename &&
+        ev.lineno === 0 &&
+        ev.colno === 0
+      ) {
+        scriptErrorCaught = true;
+        ev.preventDefault();
+        ev.stopImmediatePropagation();
+      }
+    };
     window.addEventListener("unhandledrejection", onUnhandledRejection);
+    window.addEventListener("error", onCrossOriginScriptError, true);
 
     try {
       const cred = await signInWithPopup(
@@ -148,7 +203,7 @@ export async function signInWithGoogle(): Promise<UserCredential> {
       );
       return cred;
     } catch (err) {
-      if (assertionCaught || isPopupAssertionRace(err)) {
+      if (assertionCaught || scriptErrorCaught || isPopupAssertionRace(err)) {
         throw new Error(
           "Google Sign-In popup was interrupted by browser storage or iframe restrictions. Open the studio directly in a Chrome tab and tap Sign in with Google again."
         );
@@ -157,6 +212,9 @@ export async function signInWithGoogle(): Promise<UserCredential> {
     } finally {
       if (onUnhandledRejection) {
         window.removeEventListener("unhandledrejection", onUnhandledRejection);
+      }
+      if (onCrossOriginScriptError) {
+        window.removeEventListener("error", onCrossOriginScriptError, true);
       }
       activeSignInPromise = null;
     }

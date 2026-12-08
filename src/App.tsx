@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { CharacterStudio } from "./components/CharacterStudio";
 import { DiagnosticsPanel } from "./components/DiagnosticsPanel";
 import { NewProjectWizard } from "./components/NewProjectWizard";
@@ -7,15 +7,115 @@ import { ShortsStudio } from "./components/ShortsStudio";
 import { StudioGuide } from "./components/StudioGuide";
 import { StudioWorkspace } from "./components/StudioWorkspace";
 import { TopNav } from "./components/TopNav";
+import { useFirebaseAuth } from "./contexts/FirebaseContext";
 import { DEFAULT_CHARACTERS, createLedTestProject } from "./data/defaults";
+import { isFirestoreOfflineError } from "./lib/firebase";
+import {
+  deleteProjectFromFirestore,
+  loadUserProjectsFromFirestore,
+  saveProjectToFirestore,
+  type SavedFirestoreProjectDoc,
+} from "./services/shortsFirestore";
 import type {
   AppSection,
   Project,
+  Scene,
   StickmanCharacter,
 } from "./types/studio";
 import { buildCaptionsFromScenes } from "./utils/captions";
 
+function getProjectSyncFingerprint(proj: Project): string {
+  return [
+    proj.name,
+    proj.topic,
+    proj.scenes.length,
+    proj.captions.length,
+    proj.researchSummary?.length ?? 0,
+    proj.lastRender?.renderedAt ?? "",
+    proj.lastRender?.probe?.fileSizeBytes ?? 0,
+    proj.updatedAt,
+  ].join("|");
+}
+
+function getFirestoreDocFingerprint(cp: SavedFirestoreProjectDoc): string {
+  return [
+    cp.name,
+    cp.topic,
+    cp.scenes?.length ?? 0,
+    cp.captions?.length ?? 0,
+    cp.researchSummary?.length ?? 0,
+    cp.lastRenderAt ?? "",
+    cp.lastRenderFileSizeBytes ?? 0,
+    cp.clientUpdatedAt ?? "",
+  ].join("|");
+}
+
+function firestoreDocToProject(
+  cp: SavedFirestoreProjectDoc,
+  localMatch?: Project
+): Project {
+  const localSceneMap = new Map<string, Scene>();
+  if (localMatch?.scenes) {
+    for (const sc of localMatch.scenes) {
+      localSceneMap.set(sc.id, sc);
+    }
+  }
+
+  const mergedScenes: Scene[] = (cp.scenes || []).map((sc, idx) => {
+    const localSc = localSceneMap.get(sc.id);
+    return {
+      ...sc,
+      order: typeof sc.order === "number" ? sc.order : idx + 1,
+      sfxVolume: typeof sc.sfxVolume === "number" ? sc.sfxVolume : 0.4,
+      diagramLabels: Array.isArray(sc.diagramLabels) ? sc.diagramLabels : [],
+      imageUrl: localSc?.imageUrl,
+      audioUrl: localSc?.audioUrl,
+      audioDurationSec: localSc?.audioDurationSec ?? sc.audioDurationSec,
+      speechEnvelope: localSc?.speechEnvelope,
+    };
+  });
+
+  return {
+    id: cp.id,
+    name: cp.name,
+    topic: cp.topic,
+    audience: cp.audience || "General audience",
+    mode: cp.mode === "video_model" ? "video_model" : "code_engine",
+    automationLevel:
+      cp.automationLevel === "manual" || cp.automationLevel === "semi_auto"
+        ? cp.automationLevel
+        : "full_auto",
+    aspectRatio:
+      cp.aspectRatio === "16:9" || cp.aspectRatio === "1:1"
+        ? cp.aspectRatio
+        : "9:16",
+    resolution: cp.resolution === "720p" ? "720p" : "1080p",
+    fps: cp.fps === 25 || cp.fps === 30 ? cp.fps : 24,
+    platform: cp.platform || "YouTube Shorts",
+    visualStyle: cp.visualStyle || "minimal_line",
+    characterId: cp.characterId || "char_javi",
+    ttsModel:
+      cp.ttsModel === "gemini-3.8-flash-tts"
+        ? "gemini-3.8-flash-tts"
+        : "gemini-3.8-flash-lite-tts",
+    voiceName: cp.voiceName || "Puck",
+    voiceDirection: cp.voiceDirection || "",
+    musicMood: cp.musicMood || "technology",
+    musicVolume: typeof cp.musicVolume === "number" ? cp.musicVolume : 0.2,
+    captionStyle: cp.captionStyle || "bold_educational",
+    captionsEnabled: Boolean(cp.captionsEnabled),
+    scenes: mergedScenes,
+    captions: Array.isArray(cp.captions) ? cp.captions : [],
+    researchSummary: cp.researchSummary ?? localMatch?.researchSummary,
+    researchSources: localMatch?.researchSources,
+    gmReport: localMatch?.gmReport,
+    lastRender: localMatch?.lastRender ?? null,
+    updatedAt: cp.clientUpdatedAt || new Date().toISOString(),
+  };
+}
+
 export default function App() {
+  const { user, authReady } = useFirebaseAuth();
   const [activeSection, setActiveSection] = useState<AppSection>("shorts");
   const [projects, setProjects] = useState<Project[]>([]);
   const [characters, setCharacters] =
@@ -27,6 +127,25 @@ export default function App() {
   );
   const [autoTriggerProduction, setAutoTriggerProduction] = useState(false);
   const [loaded, setLoaded] = useState(false);
+
+  const projectsRef = useRef<Project[]>([]);
+  const didHydrateProjectsUidRef = useRef<string | null>(null);
+  const projectSyncFpRef = useRef<Map<string, string>>(new Map());
+  const projectSyncTimersRef = useRef<Map<string, number>>(new Map());
+
+  useEffect(() => {
+    projectsRef.current = projects;
+  }, [projects]);
+
+  useEffect(() => {
+    const timers = projectSyncTimersRef.current;
+    return () => {
+      for (const id of timers.values()) {
+        window.clearTimeout(id);
+      }
+      timers.clear();
+    };
+  }, []);
 
   // Load persisted projects & characters from Express storage on mount
   useEffect(() => {
@@ -85,22 +204,175 @@ export default function App() {
     };
   }, []);
 
-  const persistProject = useCallback((project: Project) => {
-    setProjects((prev) => {
-      const exists = prev.some((p) => p.id === project.id);
-      return exists
-        ? prev.map((p) => (p.id === project.id ? project : p))
-        : [project, ...prev];
-    });
-    fetch("/api/projects", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(project),
-    }).catch(() => {});
-  }, []);
+  // Hydrate & sync standalone projects with Firestore across refreshes/sessions
+  useEffect(() => {
+    if (!loaded || !authReady) return;
+    if (!user || !user.emailVerified) {
+      didHydrateProjectsUidRef.current = null;
+      projectSyncFpRef.current.clear();
+      return;
+    }
+    if (didHydrateProjectsUidRef.current === user.uid) return;
+    didHydrateProjectsUidRef.current = user.uid;
+
+    let active = true;
+    const currentUser = user;
+
+    async function syncProjectsWithCloud() {
+      try {
+        const cloudDocs = await loadUserProjectsFromFirestore(currentUser.uid);
+        if (!active) return;
+
+        const localProjects = projectsRef.current;
+        const localMap = new Map(localProjects.map((p) => [p.id, p]));
+        const cloudMap = new Map(cloudDocs.map((cp) => [cp.id, cp]));
+        const toSaveLocalServer: Project[] = [];
+        const toPushCloud: Project[] = [];
+
+        const mergedList: Project[] = [];
+        for (const local of localProjects) {
+          const cp = cloudMap.get(local.id);
+          if (!cp) {
+            mergedList.push(local);
+            toPushCloud.push(local);
+            continue;
+          }
+
+          const cloudFp = getFirestoreDocFingerprint(cp);
+          projectSyncFpRef.current.set(cp.id, cloudFp);
+
+          const cloudTs = cp.clientUpdatedAt
+            ? Date.parse(cp.clientUpdatedAt)
+            : 0;
+          const localTs = local.updatedAt ? Date.parse(local.updatedAt) : 0;
+
+          if (cloudTs > localTs && Number.isFinite(cloudTs)) {
+            const hydrated = firestoreDocToProject(cp, local);
+            mergedList.push(hydrated);
+            toSaveLocalServer.push(hydrated);
+          } else {
+            mergedList.push(local);
+            const localFp = getProjectSyncFingerprint(local);
+            if (localFp !== cloudFp) {
+              toPushCloud.push(local);
+            }
+          }
+        }
+
+        // Restore any cloud projects missing from local/server disk
+        for (const cp of cloudDocs) {
+          if (localMap.has(cp.id)) continue;
+          const hydrated = firestoreDocToProject(cp);
+          projectSyncFpRef.current.set(cp.id, getFirestoreDocFingerprint(cp));
+          mergedList.push(hydrated);
+          toSaveLocalServer.push(hydrated);
+        }
+
+        if (!active) return;
+        if (toSaveLocalServer.length > 0) {
+          setProjects(mergedList);
+          setActiveProjectId((prev) => prev || mergedList[0]?.id || "");
+          for (const proj of toSaveLocalServer) {
+            fetch("/api/projects", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify(proj),
+            }).catch(() => {});
+          }
+        }
+
+        for (const proj of toPushCloud) {
+          const fp = getProjectSyncFingerprint(proj);
+          if (projectSyncFpRef.current.get(proj.id) === fp) continue;
+          await saveProjectToFirestore(currentUser, proj);
+          if (active) {
+            projectSyncFpRef.current.set(proj.id, fp);
+          }
+        }
+      } catch (err) {
+        if (isFirestoreOfflineError(err)) {
+          console.warn(
+            "Firestore unreachable during custom project sync; local server storage remains active."
+          );
+        } else {
+          console.error("Failed to sync projects with Firestore:", err);
+        }
+      }
+    }
+
+    void syncProjectsWithCloud();
+    return () => {
+      active = false;
+    };
+  }, [loaded, authReady, user]);
+
+  const persistProject = useCallback(
+    (project: Project) => {
+      setProjects((prev) => {
+        const exists = prev.some((p) => p.id === project.id);
+        return exists
+          ? prev.map((p) => (p.id === project.id ? project : p))
+          : [project, ...prev];
+      });
+      fetch("/api/projects", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(project),
+      }).catch(() => {});
+
+      if (user && user.emailVerified) {
+        const fp = getProjectSyncFingerprint(project);
+        if (projectSyncFpRef.current.get(project.id) === fp) return;
+
+        const existingTimer = projectSyncTimersRef.current.get(project.id);
+        if (existingTimer) {
+          window.clearTimeout(existingTimer);
+          projectSyncTimersRef.current.delete(project.id);
+        }
+
+        const isNewOrRendered =
+          !projectSyncFpRef.current.has(project.id) || Boolean(project.lastRender);
+
+        const flushCloudSave = () => {
+          projectSyncTimersRef.current.delete(project.id);
+          void saveProjectToFirestore(user, project)
+            .then(() => {
+              projectSyncFpRef.current.set(project.id, fp);
+            })
+            .catch((err) => {
+              if (isFirestoreOfflineError(err)) {
+                console.warn(
+                  `Firestore offline; project "${project.name}" saved to local server.`
+                );
+              } else {
+                console.error(
+                  `Failed to persist project "${project.name}" to Firestore:`,
+                  err
+                );
+              }
+            });
+        };
+
+        if (isNewOrRendered) {
+          flushCloudSave();
+        } else {
+          const timerId = window.setTimeout(flushCloudSave, 800);
+          projectSyncTimersRef.current.set(project.id, timerId);
+        }
+      }
+    },
+    [user]
+  );
 
   const handleDeleteProject = useCallback(
     (projectId: string) => {
+      const pendingTimer = projectSyncTimersRef.current.get(projectId);
+      if (pendingTimer) {
+        window.clearTimeout(pendingTimer);
+        projectSyncTimersRef.current.delete(projectId);
+      }
+      projectSyncFpRef.current.delete(projectId);
+
       setProjects((prev) => {
         const remaining = prev.filter((p) => p.id !== projectId);
         if (activeProjectId === projectId) {
@@ -109,8 +381,23 @@ export default function App() {
         return remaining;
       });
       fetch(`/api/projects/${projectId}`, { method: "DELETE" }).catch(() => {});
+
+      if (user && user.emailVerified) {
+        void deleteProjectFromFirestore(user, projectId).catch((err) => {
+          if (isFirestoreOfflineError(err)) {
+            console.warn(
+              `Firestore offline; deleted project "${projectId}" locally.`
+            );
+          } else {
+            console.error(
+              `Failed to delete project "${projectId}" from Firestore:`,
+              err
+            );
+          }
+        });
+      }
     },
-    [activeProjectId]
+    [activeProjectId, user]
   );
 
   const handleDuplicateProject = useCallback(
