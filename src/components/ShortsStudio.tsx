@@ -29,7 +29,7 @@ import type {
   ShortsDashboardState,
   ShortsVideoJob,
 } from "../types/studio";
-import { downloadShortMp4WithVault, downloadVideoOrAsset } from "../utils/download";
+import { downloadShortMp4WithVault, downloadVideoOrAsset, getDownloadUrl } from "../utils/download";
 import {
   fetchAndCacheMp4InVault,
   listAllVaultVideos,
@@ -314,6 +314,8 @@ export function ShortsStudio() {
     [user]
   );
 
+  const prevJobsMap = useRef<Map<number, string>>(new Map());
+
   const fetchState = useCallback(
     async (quiet = false) => {
       if (!quiet) setLoading(true);
@@ -322,6 +324,12 @@ export function ShortsStudio() {
         if (!res.ok) throw new Error("Failed to load JAVI Shorts schedule.");
         const json = (await res.json()) as ShortsDashboardState;
         const enriched = await enrichStateWithVault(json);
+        
+        // Update job status tracking
+        for (const job of enriched.jobs) {
+          prevJobsMap.current.set(job.videoNumber, job.status);
+        }
+
         setData(enriched);
         if (!quiet) {
           setTimezoneDraft(enriched.schedule.timezone);
@@ -698,7 +706,7 @@ export function ShortsStudio() {
           ? cached.mp4Url
           : job.mp4Url;
 
-      const res = await downloadShortMp4WithVault(
+      await downloadShortMp4WithVault(
         job.videoNumber,
         instantUrl,
         job.outputFilename,
@@ -707,17 +715,17 @@ export function ShortsStudio() {
           width: job.width,
           height: job.height,
           fileSizeBytes: job.fileSizeBytes,
-          directServerUrl:
-            job.mp4Url && job.mp4Url.startsWith("/storage/") ? job.mp4Url : null,
         }
       );
-      setReadyDownload({
-        filename: job.outputFilename,
-        blobUrl: res.readyBlobUrl,
-        directUrl: res.directServerUrl,
-      });
+      if (instantUrl) {
+        setReadyDownload({
+          filename: job.outputFilename,
+          blobUrl: instantUrl.startsWith("blob:") ? instantUrl : getDownloadUrl(instantUrl, job.outputFilename),
+          directUrl: instantUrl.startsWith("/storage/") ? getDownloadUrl(instantUrl, job.outputFilename) : null,
+        });
+      }
       setNotice(
-        `Prepared ${job.outputFilename} (single MP4 file, no ZIP). If your browser didn't start saving automatically, tap "Save MP4 Now" below.`
+        `Downloaded ${job.outputFilename} alone (single MP4 video file, no ZIP). Also saved in this browser's Video Vault.`
       );
     } catch (err) {
       setError(
@@ -1228,14 +1236,29 @@ export function ShortsStudio() {
         </div>
 
         {(error || authError) && (
-          <ToastBanner
-            tone="error"
-            message={error || authError || ""}
-            onDismiss={() => {
-              setError(null);
-              clearAuthError();
-            }}
-          />
+          <div className="space-y-2">
+            <ToastBanner
+              tone="error"
+              message={error || authError || ""}
+              onDismiss={() => {
+                setError(null);
+                clearAuthError();
+              }}
+            />
+            {(error || "").includes("cookie check") && (
+              <div className="flex justify-end">
+                <a
+                  href={window.location.href}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-[#15803d] hover:bg-[#166534] text-white text-xs font-semibold"
+                >
+                  <LogIn className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Open App in New Tab</span>
+                </a>
+              </div>
+            )}
+          </div>
         )}
 
         {readyDownload && (

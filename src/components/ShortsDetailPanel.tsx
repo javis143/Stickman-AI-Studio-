@@ -225,6 +225,8 @@ export function ShortsDetailPanel({
                       <a
                         href={getDownloadUrl(job.mp4Url, job.outputFilename)}
                         download={job.outputFilename}
+                        target="_blank"
+                        rel="noopener noreferrer"
                         className="font-medium text-[#15803d] hover:underline"
                       >
                         Save .mp4 file

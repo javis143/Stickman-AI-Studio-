@@ -308,6 +308,8 @@ export function ShortsSocialMetadataCard({
               <a
                 href={getDownloadUrl(job.mp4Url, job.outputFilename)}
                 download={job.outputFilename}
+                target="_blank"
+                rel="noopener noreferrer"
                 className="text-xs font-medium text-[#4a4e57] hover:text-[#121316] underline px-1 py-1"
                 title="Save file directly to your phone downloads folder"
               >
