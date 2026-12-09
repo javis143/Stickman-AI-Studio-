@@ -112,6 +112,9 @@
         "description": { "type": "string", "maxLength": 600 },
         "fileSlug": { "type": "string", "maxLength": 120 },
         "outputFilename": { "type": "string", "maxLength": 140 },
+        "companionId": { "type": "string", "maxLength": 64 },
+        "companionName": { "type": "string", "maxLength": 40 },
+        "targetDurationSec": { "type": "number" },
         "status": {
           "type": "string",
           "enum": [
@@ -194,6 +197,7 @@
         "platform": { "type": "string", "maxLength": 40 },
         "visualStyle": { "type": "string", "maxLength": 64 },
         "characterId": { "type": "string", "maxLength": 128 },
+        "companionId": { "type": "string", "maxLength": 128 },
         "ttsModel": { "type": "string", "maxLength": 64 },
         "voiceName": { "type": "string", "maxLength": 40 },
         "voiceDirection": { "type": "string", "maxLength": 300 },

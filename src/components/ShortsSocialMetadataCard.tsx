@@ -10,7 +10,7 @@ import {
 } from "lucide-react";
 import { useMemo, useState } from "react";
 import type { ShortsVideoJob } from "../types/studio";
-import { downloadVideoOrAsset, getDownloadUrl } from "../utils/download";
+import { downloadVideoOrAsset } from "../utils/download";
 import {
   copyToClipboard,
   generateVideoSocialMetadata,
@@ -304,12 +304,10 @@ export function ShortsSocialMetadataCard({
               Download MP4 Alone
             </StudioButton>
 
-            {job.mp4Url.startsWith("/storage/") ? (
+            {job.mp4Url.startsWith("blob:") ? (
               <a
-                href={getDownloadUrl(job.mp4Url, job.outputFilename)}
+                href={job.mp4Url}
                 download={job.outputFilename}
-                target="_blank"
-                rel="noopener noreferrer"
                 className="text-xs font-medium text-[#4a4e57] hover:text-[#121316] underline px-1 py-1"
                 title="Save file directly to your phone downloads folder"
               >

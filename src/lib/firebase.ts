@@ -16,7 +16,6 @@ import {
   doc,
   getDocFromServer,
   getFirestore,
-  initializeFirestore,
   type Firestore,
 } from "firebase/firestore";
 import firebaseConfig from "../../firebase-applet-config.json";
@@ -25,15 +24,7 @@ const app = getApps().length ? getApp() : initializeApp(firebaseConfig);
 
 function createFirestoreInstance(): Firestore {
   const databaseId = firebaseConfig.firestoreDatabaseId || undefined;
-  try {
-    return initializeFirestore(
-      app,
-      { experimentalForceLongPolling: true },
-      databaseId
-    );
-  } catch {
-    return databaseId ? getFirestore(app, databaseId) : getFirestore(app);
-  }
+  return databaseId ? getFirestore(app, databaseId) : getFirestore(app);
 }
 
 export const db = createFirestoreInstance();
@@ -130,20 +121,17 @@ export function handleFirestoreError(
 }
 
 async function testConnection() {
+  if (typeof navigator !== "undefined" && navigator.onLine === false) {
+    console.warn("Firestore connection check skipped while device is offline.");
+    return;
+  }
   try {
     await getDocFromServer(doc(db, "test", "connection"));
   } catch (error) {
-    if (
-      error instanceof Error &&
-      error.message.includes("the client is offline")
-    ) {
-      if (typeof navigator !== "undefined" && navigator.onLine === false) {
-        console.warn("Firestore connection check skipped while device is offline.");
-      } else {
-        console.warn(
-          "Cloud Firestore backend was unreachable during startup check; running with local server & Video Vault persistence."
-        );
-      }
+    if (isFirestoreOfflineError(error)) {
+      console.warn(
+        "Cloud Firestore backend was unreachable during startup check; running with local server & Video Vault persistence."
+      );
     }
   }
 }

@@ -115,6 +115,7 @@ async function tryRenderH264Stream(options: {
   jobId: string;
   project: Project;
   character: StickmanCharacter;
+  companionCharacter?: StickmanCharacter;
   canvas: HTMLCanvasElement;
   ctx: CanvasRenderingContext2D;
   width: number;
@@ -128,6 +129,7 @@ async function tryRenderH264Stream(options: {
     jobId,
     project,
     character,
+    companionCharacter,
     canvas,
     ctx,
     width,
@@ -216,7 +218,15 @@ async function tryRenderH264Stream(options: {
         throw encoderError;
       }
 
-      renderProjectFrame(ctx, project, character, i / fps, width, height);
+      renderProjectFrame(
+        ctx,
+        project,
+        character,
+        i / fps,
+        width,
+        height,
+        companionCharacter
+      );
 
       while (encoder.encodeQueueSize > 6) {
         if (signal?.aborted) {
@@ -355,6 +365,7 @@ async function renderBinaryFrameBatches(options: {
   jobId: string;
   project: Project;
   character: StickmanCharacter;
+  companionCharacter?: StickmanCharacter;
   canvas: HTMLCanvasElement;
   ctx: CanvasRenderingContext2D;
   width: number;
@@ -368,6 +379,7 @@ async function renderBinaryFrameBatches(options: {
     jobId,
     project,
     character,
+    companionCharacter,
     canvas,
     ctx,
     width,
@@ -379,7 +391,15 @@ async function renderBinaryFrameBatches(options: {
   } = options;
 
   // Prefer WebP (~4-5x smaller for stickman graphics) when browser supports it
-  renderProjectFrame(ctx, project, character, 0, width, height);
+  renderProjectFrame(
+    ctx,
+    project,
+    character,
+    0,
+    width,
+    height,
+    companionCharacter
+  );
   const probeWebp = await canvasToBlobAsync(canvas, "image/webp", 0.8);
   const useWebp = Boolean(probeWebp && probeWebp.type === "image/webp");
   const mime = useWebp ? "image/webp" : "image/jpeg";
@@ -425,7 +445,15 @@ async function renderBinaryFrameBatches(options: {
       throw new Error("Render cancelled by user.");
     }
 
-    renderProjectFrame(ctx, project, character, i / fps, width, height);
+    renderProjectFrame(
+      ctx,
+      project,
+      character,
+      i / fps,
+      width,
+      height,
+      companionCharacter
+    );
     const blob = await canvasToBlobAsync(canvas, mime, quality);
     if (!blob) {
       throw new Error("Failed to encode canvas frame.");
@@ -462,10 +490,11 @@ async function renderBinaryFrameBatches(options: {
 export async function runRealMp4Render(options: {
   project: Project;
   character: StickmanCharacter;
+  companionCharacter?: StickmanCharacter;
   onProgress: (p: RenderProgress) => void;
   signal?: AbortSignal;
 }): Promise<RenderOutput> {
-  const { project, character, onProgress, signal } = options;
+  const { project, character, companionCharacter, onProgress, signal } = options;
 
   if (project.scenes.length === 0) {
     throw new Error("Project has no scenes to render.");
@@ -517,6 +546,7 @@ export async function runRealMp4Render(options: {
     jobId,
     project,
     character,
+    companionCharacter,
     canvas,
     ctx,
     width,
@@ -532,6 +562,7 @@ export async function runRealMp4Render(options: {
       jobId,
       project,
       character,
+      companionCharacter,
       canvas,
       ctx,
       width,

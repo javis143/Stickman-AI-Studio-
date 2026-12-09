@@ -4,6 +4,7 @@ import {
   DEFAULT_VOICE_DIRECTION,
   PRODUCTION_PRESETS,
   VISUAL_STYLE_META,
+  resolveCompanionCharacter,
 } from "../data/defaults";
 import type {
   AspectRatio,
@@ -65,6 +66,9 @@ export function NewProjectWizard({
   const [characterId, setCharacterId] = useState<string>(
     characters[0]?.id || "char-javi"
   );
+  const [companionId, setCompanionId] = useState<string>(() =>
+    resolveCompanionCharacter(characters, characters[0]?.id || "char-javi").id
+  );
   const [musicMood, setMusicMood] = useState<MusicMood>(preset.musicMood);
   const [captionStyle, setCaptionStyle] =
     useState<CaptionStyle>("bold_educational");
@@ -80,6 +84,11 @@ export function NewProjectWizard({
 
   const selectedChar =
     characters.find((c) => c.id === characterId) || characters[0];
+  const selectedCompanion = resolveCompanionCharacter(
+    characters,
+    selectedChar?.id || characterId,
+    companionId
+  );
 
   const handleGenerateAndCreate = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -105,6 +114,8 @@ export function NewProjectWizard({
           visualStyle,
           narrationStyle: selectedChar?.voiceDirection || DEFAULT_VOICE_DIRECTION,
           characterName: selectedChar?.name || "Javi",
+          companionName: selectedCompanion.name,
+          companionRole: selectedCompanion.role,
         }),
       });
 
@@ -115,11 +126,15 @@ export function NewProjectWizard({
         researchSources?: ResearchSource[];
         scenes?: Array<{
           title: string;
+          speaker?: "primary" | "companion";
+          speakerName?: string;
           narration: string;
           durationSec: number;
           visualType: Scene["visualType"];
           characterAction: Scene["characterAction"];
           characterEmotion: Scene["characterEmotion"];
+          companionAction?: Scene["companionAction"];
+          companionEmotion?: Scene["companionEmotion"];
           cameraMotion: Scene["cameraMotion"];
           transition: Scene["transition"];
           sfx: Scene["sfx"];
@@ -147,27 +162,43 @@ export function NewProjectWizard({
         ? data.researchSources
         : [];
 
-      const scenes: Scene[] = data.scenes.map((s, idx) => ({
-        id: `${projId}_s${idx + 1}`,
-        order: idx + 1,
-        title: s.title || `Scene ${idx + 1}`,
-        narration: s.narration || "",
-        durationSec: Math.max(2, Number(s.durationSec) || 5),
-        visualType: s.visualType || "custom_illustration",
-        characterAction: s.characterAction || "explaining",
-        characterEmotion: s.characterEmotion || "neutral",
-        cameraMotion: s.cameraMotion || "slow_push",
-        transition: s.transition || "fade",
-        sfx: s.sfx || "pop",
-        sfxVolume: 0.6,
-        headline: s.headline || s.title || "",
-        diagramLabels: Array.isArray(s.diagramLabels) ? s.diagramLabels : [],
-        visualMetaphor: s.visualMetaphor || "",
-        imagePrompt: s.imagePrompt || s.visualMetaphor || s.title || "",
-        componentPhotoQuery: s.componentPhotoQuery || "",
-        imageMode: imagePreference,
-        modelVideoPrompt: s.modelVideoPrompt || "",
-      }));
+      const scenes: Scene[] = data.scenes.map((s, idx) => {
+        const speaker = s.speaker === "companion" ? "companion" : "primary";
+        const speakerName =
+          s.speakerName ||
+          (speaker === "companion"
+            ? selectedCompanion.name
+            : selectedChar?.name || "Javi");
+        return {
+          id: `${projId}_s${idx + 1}`,
+          order: idx + 1,
+          title: s.title || `Scene ${idx + 1}`,
+          speaker,
+          speakerName,
+          narration: s.narration || "",
+          durationSec: Math.max(2, Number(s.durationSec) || 5),
+          visualType: s.visualType || "custom_illustration",
+          characterAction: s.characterAction || "explaining",
+          characterEmotion: s.characterEmotion || "neutral",
+          companionAction:
+            s.companionAction ||
+            (speaker === "companion" ? "thinking" : "explaining"),
+          companionEmotion:
+            s.companionEmotion ||
+            (speaker === "companion" ? "confused" : "focused"),
+          cameraMotion: s.cameraMotion || "slow_push",
+          transition: s.transition || "fade",
+          sfx: s.sfx || "pop",
+          sfxVolume: 0.6,
+          headline: s.headline || s.title || "",
+          diagramLabels: Array.isArray(s.diagramLabels) ? s.diagramLabels : [],
+          visualMetaphor: s.visualMetaphor || "",
+          imagePrompt: s.imagePrompt || s.visualMetaphor || s.title || "",
+          componentPhotoQuery: s.componentPhotoQuery || "",
+          imageMode: imagePreference,
+          modelVideoPrompt: s.modelVideoPrompt || "",
+        };
+      });
 
       // Specialist Image Agent: generate realistic component photos or shaded diagrams for tailored scenes
       const targetIndices = scenes
@@ -280,6 +311,7 @@ export function NewProjectWizard({
         platform,
         visualStyle,
         characterId: selectedChar?.id || "char-javi",
+        companionId: selectedCompanion.id,
         ttsModel: "gemini-3.8-flash-lite-tts",
         voiceName: selectedChar?.voiceName || "Puck",
         voiceDirection:
@@ -447,10 +479,9 @@ export function NewProjectWizard({
                 onChange={(e) => setTargetDurationSec(Number(e.target.value))}
                 className="w-full px-2.5 py-2 text-xs font-medium text-slate-900 bg-white border border-slate-200 rounded-lg"
               >
-                <option value={15}>15 seconds</option>
                 <option value={30}>30 seconds</option>
                 <option value={45}>45 seconds</option>
-                <option value={60}>60 seconds</option>
+                <option value={60}>60 seconds (1 minute)</option>
                 <option value={90}>90 seconds</option>
                 <option value={120}>2 minutes</option>
                 <option value={180}>3 minutes</option>
@@ -539,11 +570,19 @@ export function NewProjectWizard({
 
             <div>
               <label className="block text-xs font-semibold text-slate-700 mb-1">
-                Character
+                Primary Host
               </label>
               <select
                 value={characterId}
-                onChange={(e) => setCharacterId(e.target.value)}
+                onChange={(e) => {
+                  const nextId = e.target.value;
+                  setCharacterId(nextId);
+                  if (nextId === companionId) {
+                    setCompanionId(
+                      resolveCompanionCharacter(characters, nextId).id
+                    );
+                  }
+                }}
                 className="w-full px-2.5 py-2 text-xs font-medium text-slate-900 bg-white border border-slate-200 rounded-lg"
               >
                 {characters.map((c) => (
@@ -551,6 +590,25 @@ export function NewProjectWizard({
                     {c.name} ({c.voiceName})
                   </option>
                 ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">
+                Companion Co-Host
+              </label>
+              <select
+                value={selectedCompanion.id}
+                onChange={(e) => setCompanionId(e.target.value)}
+                className="w-full px-2.5 py-2 text-xs font-medium text-slate-900 bg-white border border-slate-200 rounded-lg"
+              >
+                {characters
+                  .filter((c) => c.id !== characterId)
+                  .map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name} ({c.voiceName})
+                    </option>
+                  ))}
               </select>
             </div>
 

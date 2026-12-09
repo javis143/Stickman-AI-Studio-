@@ -94,6 +94,7 @@ function firestoreDocToProject(
     platform: cp.platform || "YouTube Shorts",
     visualStyle: cp.visualStyle || "minimal_line",
     characterId: cp.characterId || "char_javi",
+    companionId: cp.companionId ?? localMatch?.companionId ?? "char-alex",
     ttsModel:
       cp.ttsModel === "gemini-3.8-flash-tts"
         ? "gemini-3.8-flash-tts"
@@ -212,6 +213,7 @@ export default function App() {
       projectSyncFpRef.current.clear();
       return;
     }
+    if (typeof navigator !== "undefined" && navigator.onLine === false) return;
     if (didHydrateProjectsUidRef.current === user.uid) return;
     didHydrateProjectsUidRef.current = user.uid;
 
@@ -320,7 +322,11 @@ export default function App() {
         body: JSON.stringify(project),
       }).catch(() => {});
 
-      if (user && user.emailVerified) {
+      if (
+        user &&
+        user.emailVerified &&
+        (typeof navigator === "undefined" || navigator.onLine !== false)
+      ) {
         const fp = getProjectSyncFingerprint(project);
         if (projectSyncFpRef.current.get(project.id) === fp) return;
 

@@ -32,6 +32,9 @@ export interface SavedFirestoreShortDoc {
   description: string;
   fileSlug: string;
   outputFilename: string;
+  companionId?: "char-alex" | "char-maya";
+  companionName?: "Alex" | "Maya";
+  targetDurationSec?: number;
   status: "script_generated" | "scenes_generated" | "failed" | "ready_to_download" | "approved";
   attempts: number;
   lastError: string | null;
@@ -98,8 +101,16 @@ function sanitizeScenesForFirestore(scenes: ShortsScenePlan[]): ShortsScenePlan[
     ...(sc.componentPhotoQuery
       ? { componentPhotoQuery: String(sc.componentPhotoQuery).slice(0, 120) }
       : {}),
-    ...(typeof sc.audioDurationSec === "number"
+    ...(typeof sc.audioDurationSec === "number" && Number.isFinite(sc.audioDurationSec)
       ? { audioDurationSec: sc.audioDurationSec }
+      : {}),
+    ...(sc.speaker ? { speaker: sc.speaker } : {}),
+    ...(sc.speakerName ? { speakerName: String(sc.speakerName).slice(0, 40) } : {}),
+    ...(sc.companionAction
+      ? { companionAction: String(sc.companionAction).slice(0, 64) }
+      : {}),
+    ...(sc.companionEmotion
+      ? { companionEmotion: String(sc.companionEmotion).slice(0, 64) }
       : {}),
   }));
 }
@@ -160,6 +171,11 @@ export async function ensureUserAccountDocs(user: User): Promise<void> {
       } catch (error) {
         handleFirestoreError(error, OperationType.CREATE, userPath);
       }
+    } else if (userSnap.data()?.uid !== user.uid) {
+      console.warn(
+        `Parent user doc users/${user.uid} has mismatched/missing uid field:`,
+        typeof userSnap.data()?.uid
+      );
     }
 
     if (user.email) {
@@ -272,35 +288,104 @@ export async function saveShortToFirestore(
       return;
     }
 
+    const updatePayload = {
+      status: job.status,
+      companionId: clampStr(job.companionId, 64),
+      companionName: clampStr(job.companionName, 40),
+      targetDurationSec:
+        typeof job.targetDurationSec === "number" &&
+        Number.isFinite(job.targetDurationSec)
+          ? job.targetDurationSec
+          : null,
+      attempts: Math.max(
+        0,
+        Math.min(500, Math.round(Number.isFinite(job.attempts) ? job.attempts : 0))
+      ),
+      lastError:
+        job.status === "ready_to_download" || job.status === "approved"
+          ? null
+          : clampStr(job.lastError, 500),
+      scriptTitle: clampStr(job.scriptTitle, 200),
+      hookSummary: clampStr(job.hookSummary, 600),
+      researchSummary: clampStr(job.researchSummary, 4000),
+      scenes: sanitizedScenes,
+      durationSec:
+        typeof job.durationSec === "number" && Number.isFinite(job.durationSec)
+          ? job.durationSec
+          : null,
+      width:
+        typeof job.width === "number" && Number.isFinite(job.width)
+          ? Math.round(job.width)
+          : null,
+      height:
+        typeof job.height === "number" && Number.isFinite(job.height)
+          ? Math.round(job.height)
+          : null,
+      fps:
+        typeof job.fps === "number" && Number.isFinite(job.fps)
+          ? Math.round(job.fps)
+          : null,
+      videoCodec: clampStr(job.videoCodec, 32),
+      audioCodec: clampStr(job.audioCodec, 32),
+      fileSizeBytes:
+        typeof job.fileSizeBytes === "number" && Number.isFinite(job.fileSizeBytes)
+          ? Math.round(job.fileSizeBytes)
+          : null,
+      qaPassed: Boolean(job.qaPassed),
+      qaChecks: sanitizedQa,
+      completedAt: clampStr(job.completedAt, 40),
+      updatedAt: serverTimestamp(),
+    };
+
     try {
-      await updateDoc(docRef, {
-        status: job.status,
-        attempts: Math.max(0, Math.min(500, Math.round(job.attempts || 0))),
-        lastError:
-          job.status === "ready_to_download" || job.status === "approved"
-            ? null
-            : clampStr(job.lastError, 500),
-        scriptTitle: clampStr(job.scriptTitle, 200),
-        hookSummary: clampStr(job.hookSummary, 600),
-        researchSummary: clampStr(job.researchSummary, 4000),
-        scenes: sanitizedScenes,
-        durationSec: typeof job.durationSec === "number" ? job.durationSec : null,
-        width: typeof job.width === "number" ? Math.round(job.width) : null,
-        height: typeof job.height === "number" ? Math.round(job.height) : null,
-        fps: typeof job.fps === "number" ? Math.round(job.fps) : null,
-        videoCodec: clampStr(job.videoCodec, 32),
-        audioCodec: clampStr(job.audioCodec, 32),
-        fileSizeBytes:
-          typeof job.fileSizeBytes === "number"
-            ? Math.round(job.fileSizeBytes)
-            : null,
-        qaPassed: Boolean(job.qaPassed),
-        qaChecks: sanitizedQa,
-        completedAt: clampStr(job.completedAt, 40),
-        updatedAt: serverTimestamp(),
-      });
+      await updateDoc(docRef, updatePayload);
     } catch (error) {
-      handleFirestoreError(error, OperationType.UPDATE, docPath);
+      const allowedKeys = new Set([
+        "ownerId", "videoNumber", "day", "slotOfDay", "topic", "description",
+        "fileSlug", "outputFilename", "companionId", "companionName", "targetDurationSec",
+        "status", "attempts", "lastError", "scriptTitle", "hookSummary",
+        "researchSummary", "scenes", "durationSec", "width", "height", "fps",
+        "videoCodec", "audioCodec", "fileSizeBytes", "qaPassed", "qaChecks",
+        "completedAt", "approvedAt", "createdAt", "updatedAt",
+      ]);
+      const requiredKeys = [
+        "ownerId", "videoNumber", "day", "slotOfDay", "topic", "description",
+        "fileSlug", "outputFilename", "status", "attempts", "scenes",
+        "qaPassed", "qaChecks", "createdAt", "updatedAt",
+      ];
+      const existingRecord = existingSnap.data() as Record<string, unknown>;
+      const existingKeys = Object.keys(existingRecord);
+      const extraKeys = existingKeys.filter((k) => !allowedKeys.has(k));
+      const missingKeys = requiredKeys.filter((k) => !(k in existingRecord));
+      let parentInfo = "parentUnchecked";
+      try {
+        const pSnap = await getDoc(doc(db, "users", user.uid));
+        const pData = pSnap.data() as Record<string, unknown> | undefined;
+        parentInfo = `parentExists=${pSnap.exists()} parentUidOk=${
+          pData?.uid === user.uid
+        } parentKeys=${JSON.stringify(Object.keys(pData || {}))}`;
+      } catch (pErr) {
+        parentInfo = `parentGetErr=${pErr instanceof Error ? pErr.message : String(pErr)}`;
+      }
+      const createdAtIsTs = Boolean(
+        existingRecord.createdAt &&
+          typeof (existingRecord.createdAt as { toMillis?: unknown }).toMillis === "function"
+      );
+      const baseMsg = error instanceof Error ? error.message : String(error);
+      const diag = `existingStatus=${String(existingRecord.status)} incomingStatus=${
+        job.status
+      } createdAtTs=${createdAtIsTs} ${parentInfo} day=${String(
+        existingRecord.day
+      )} slot=${String(existingRecord.slotOfDay)} topicLen=${
+        String(existingRecord.topic || "").length
+      } descLen=${String(existingRecord.description || "").length} slugLen=${
+        String(existingRecord.fileSlug || "").length
+      } outLen=${String(existingRecord.outputFilename || "").length} scenes=${
+        sanitizedScenes.length
+      } qa=${sanitizedQa.length} extraKeys=${JSON.stringify(
+        extraKeys
+      )} missingKeys=${JSON.stringify(missingKeys)}`;
+      handleFirestoreError(new Error(`${baseMsg} [${diag}]`), OperationType.UPDATE, docPath);
     }
     return;
   }
@@ -315,8 +400,18 @@ export async function saveShortToFirestore(
       description: job.description.slice(0, 600),
       fileSlug: job.fileSlug.slice(0, 120),
       outputFilename: job.outputFilename.slice(0, 140),
+      companionId: clampStr(job.companionId, 64),
+      companionName: clampStr(job.companionName, 40),
+      targetDurationSec:
+        typeof job.targetDurationSec === "number" &&
+        Number.isFinite(job.targetDurationSec)
+          ? job.targetDurationSec
+          : null,
       status: job.status,
-      attempts: Math.max(0, Math.min(500, Math.round(job.attempts || 0))),
+      attempts: Math.max(
+        0,
+        Math.min(500, Math.round(Number.isFinite(job.attempts) ? job.attempts : 0))
+      ),
       lastError:
         job.status === "ready_to_download" || job.status === "approved"
           ? null
@@ -325,14 +420,26 @@ export async function saveShortToFirestore(
       hookSummary: clampStr(job.hookSummary, 600),
       researchSummary: clampStr(job.researchSummary, 4000),
       scenes: sanitizedScenes,
-      durationSec: typeof job.durationSec === "number" ? job.durationSec : null,
-      width: typeof job.width === "number" ? Math.round(job.width) : null,
-      height: typeof job.height === "number" ? Math.round(job.height) : null,
-      fps: typeof job.fps === "number" ? Math.round(job.fps) : null,
+      durationSec:
+        typeof job.durationSec === "number" && Number.isFinite(job.durationSec)
+          ? job.durationSec
+          : null,
+      width:
+        typeof job.width === "number" && Number.isFinite(job.width)
+          ? Math.round(job.width)
+          : null,
+      height:
+        typeof job.height === "number" && Number.isFinite(job.height)
+          ? Math.round(job.height)
+          : null,
+      fps:
+        typeof job.fps === "number" && Number.isFinite(job.fps)
+          ? Math.round(job.fps)
+          : null,
       videoCodec: clampStr(job.videoCodec, 32),
       audioCodec: clampStr(job.audioCodec, 32),
       fileSizeBytes:
-        typeof job.fileSizeBytes === "number"
+        typeof job.fileSizeBytes === "number" && Number.isFinite(job.fileSizeBytes)
           ? Math.round(job.fileSizeBytes)
           : null,
       qaPassed: Boolean(job.qaPassed),
@@ -419,6 +526,7 @@ export interface SavedFirestoreProjectDoc {
   platform: Project["platform"];
   visualStyle: Project["visualStyle"];
   characterId: string;
+  companionId?: string | null;
   ttsModel: Project["ttsModel"];
   voiceName: Project["voiceName"];
   voiceDirection: string;
@@ -479,6 +587,10 @@ function sanitizeProjectScenesForFirestore(scenes: Scene[]): Scene[] {
     ...(typeof sc.audioDurationSec === "number"
       ? { audioDurationSec: sc.audioDurationSec }
       : {}),
+    ...(sc.speaker ? { speaker: sc.speaker } : {}),
+    ...(sc.speakerName ? { speakerName: String(sc.speakerName).slice(0, 40) } : {}),
+    ...(sc.companionAction ? { companionAction: sc.companionAction } : {}),
+    ...(sc.companionEmotion ? { companionEmotion: sc.companionEmotion } : {}),
   }));
 }
 
@@ -554,7 +666,8 @@ export async function saveProjectToFirestore(
     fps,
     platform: String(project.platform || "YouTube Shorts").slice(0, 40),
     visualStyle: String(project.visualStyle || "minimal_line").slice(0, 64),
-    characterId: String(project.characterId || "char_javi").slice(0, 128),
+    characterId: String(project.characterId || "char-javi").slice(0, 128),
+    companionId: clampStr(project.companionId, 128),
     ttsModel: String(project.ttsModel || "gemini-3.8-flash-lite-tts").slice(0, 64),
     voiceName: String(project.voiceName || "Puck").slice(0, 40),
     voiceDirection: String(project.voiceDirection || "").slice(0, 300),

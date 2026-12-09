@@ -35,6 +35,10 @@ export interface ShortsScenePlan {
   audioUrl?: string;
   audioDurationSec?: number;
   speechEnvelope?: number[];
+  speaker?: "javi" | "companion";
+  speakerName?: string;
+  companionAction?: string;
+  companionEmotion?: string;
 }
 
 export interface ShortsQaCheck {
@@ -52,6 +56,9 @@ export interface ShortsVideoJob {
   description: string;
   fileSlug: string;
   outputFilename: string;
+  companionId?: "char-alex" | "char-maya";
+  companionName?: "Alex" | "Maya";
+  targetDurationSec?: number;
   status: ShortsJobStatus;
   attempts: number;
   lastError: string | null;
@@ -107,6 +114,7 @@ export interface ShortsTopicSeed {
 
 export const LOCKED_JAVI_CHARACTER_URL =
   "/assets/aistudio/78e2541315d5358a2194a27fd0abf0a4f7664321a455b9850f02ea39f83cdfb6_03c0e799.jpg";
+const REALISTIC_JAVI_AVATAR_URL = "/assets/javi_realistic_avatar.jpg";
 
 export const SHORTS_TOPICS_60: ShortsTopicSeed[] = [
   { videoNumber: 1, topic: "Why Does an LED Need a Resistor?", fileSlug: "LED_Resistor", description: "How an LED behaves with voltage and why a series resistor limits current to prevent instant burnout." },
@@ -171,6 +179,107 @@ export const SHORTS_TOPICS_60: ShortsTopicSeed[] = [
   { videoNumber: 60, topic: "What Happens When You Flip a Light Switch?", fileSlug: "Flip_Light_Switch", description: "How closing metal contacts completes the mains loop so electricity lights the bulb immediately." },
 ];
 
+export interface ShortsCompanionProfile {
+  id: "char-alex" | "char-maya";
+  name: "Alex" | "Maya";
+  voiceName: "Fenrir" | "Kore";
+  role: string;
+  voiceDirection: string;
+}
+
+export const JAVI_HOST_VOICE_DIRECTION =
+  "A friendly, confident, engaging male electronics educator speaking in clear, natural international English at a lively conversational pace with warm emphasis on technical concepts.";
+
+export function getCompanionForTopic(
+  videoNumber: number,
+  preferredId?: string
+): ShortsCompanionProfile {
+  const useMaya =
+    preferredId === "char-maya"
+      ? true
+      : preferredId === "char-alex"
+      ? false
+      : videoNumber % 2 === 0;
+
+  if (useMaya) {
+    return {
+      id: "char-maya",
+      name: "Maya",
+      voiceName: "Kore",
+      role: "Curious Science Partner",
+      voiceDirection:
+        "A warm, bright, inquisitive female co-host speaking natural international English at an upbeat conversational pace. Sound genuinely curious when asking questions and excited when concepts click.",
+    };
+  }
+  return {
+    id: "char-alex",
+    name: "Alex",
+    voiceName: "Fenrir",
+    role: "Curious Co-Host",
+    voiceDirection:
+      "A crisp, expressive young adult male co-host speaking natural international English at an energetic conversational pace. Sound genuinely inquisitive when asking beginner questions and reacting to Javi's explanations.",
+  };
+}
+
+export function getAdaptiveTargetDurationSec(
+  videoNumber: number,
+  topic: string,
+  description: string
+): number {
+  const text = `${topic} ${description}`.toLowerCase();
+  const deepKeywords = [
+    "transistor",
+    "relay",
+    "ac vs dc",
+    "touchscreen",
+    "wi-fi",
+    "wifi",
+    "bluetooth",
+    "gps",
+    "solar",
+    "refrigerator",
+    "induction",
+    "motor",
+    "generator",
+    "transformer",
+    "high voltage",
+    "hydraulic",
+    "pneumatic",
+    "thermostat",
+    "robot",
+    "feedback",
+    "elevator",
+    "lightning",
+    "artificial intelligence",
+    "3d printer",
+    "computer",
+    "grounding",
+    "circuit breaker",
+  ];
+  const conciseKeywords = [
+    "light switch",
+    "fuse",
+    "ice float",
+    "shadows",
+    "sound in space",
+    "balloon",
+    "metal feel colder",
+    "wire",
+    "short circuit",
+  ];
+
+  if (deepKeywords.some((kw) => text.includes(kw))) {
+    // Rich multi-step mechanism: 50-58s (within 1 min)
+    return 50 + (videoNumber % 4) * 2;
+  }
+  if (conciseKeywords.some((kw) => text.includes(kw))) {
+    // Crisp single-concept explanation: 34-40s
+    return 34 + (videoNumber % 4) * 2;
+  }
+  // Balanced conceptual breakdown: 42-48s
+  return 42 + (videoNumber % 4) * 2;
+}
+
 export function formatShortsFilename(videoNumber: number, fileSlug: string): string {
   const num = String(videoNumber).padStart(2, "0");
   const cleanSlug = fileSlug.replace(/[^a-zA-Z0-9_]+/g, "_");
@@ -179,38 +288,49 @@ export function formatShortsFilename(videoNumber: number, fileSlug: string): str
 
 export function createInitialShortsState(): ShortsStoreState {
   const now = new Date().toISOString();
-  const jobs: ShortsVideoJob[] = SHORTS_TOPICS_60.map((seed) => ({
-    videoNumber: seed.videoNumber,
-    day: Math.ceil(seed.videoNumber / 2),
-    slotOfDay: seed.videoNumber % 2 === 1 ? 1 : 2,
-    topic: seed.topic,
-    description: seed.description,
-    fileSlug: seed.fileSlug,
-    outputFilename: formatShortsFilename(seed.videoNumber, seed.fileSlug),
-    status: "queued",
-    attempts: 0,
-    lastError: null,
-    scriptTitle: null,
-    hookSummary: null,
-    researchSummary: null,
-    scenes: [],
-    mp4Url: null,
-    thumbnailUrl: null,
-    audioUrl: null,
-    durationSec: null,
-    width: null,
-    height: null,
-    fps: null,
-    videoCodec: null,
-    audioCodec: null,
-    fileSizeBytes: null,
-    qaPassed: false,
-    qaChecks: [],
-    createdAt: now,
-    updatedAt: now,
-    completedAt: null,
-    approvedAt: null,
-  }));
+  const jobs: ShortsVideoJob[] = SHORTS_TOPICS_60.map((seed) => {
+    const companion = getCompanionForTopic(seed.videoNumber);
+    const targetDurationSec = getAdaptiveTargetDurationSec(
+      seed.videoNumber,
+      seed.topic,
+      seed.description
+    );
+    return {
+      videoNumber: seed.videoNumber,
+      day: Math.ceil(seed.videoNumber / 2),
+      slotOfDay: seed.videoNumber % 2 === 1 ? 1 : 2,
+      topic: seed.topic,
+      description: seed.description,
+      fileSlug: seed.fileSlug,
+      outputFilename: formatShortsFilename(seed.videoNumber, seed.fileSlug),
+      companionId: companion.id,
+      companionName: companion.name,
+      targetDurationSec,
+      status: "queued",
+      attempts: 0,
+      lastError: null,
+      scriptTitle: null,
+      hookSummary: null,
+      researchSummary: null,
+      scenes: [],
+      mp4Url: null,
+      thumbnailUrl: null,
+      audioUrl: null,
+      durationSec: null,
+      width: null,
+      height: null,
+      fps: null,
+      videoCodec: null,
+      audioCodec: null,
+      fileSizeBytes: null,
+      qaPassed: false,
+      qaChecks: [],
+      createdAt: now,
+      updatedAt: now,
+      completedAt: null,
+      approvedAt: null,
+    };
+  });
 
   return {
     schedule: {
@@ -220,7 +340,7 @@ export function createInitialShortsState(): ShortsStoreState {
       timezone: "Africa/Douala",
       slot1Time: "10:00",
       slot2Time: "18:00",
-      targetDurationSec: 30,
+      targetDurationSec: 45,
       targetWidth: 1080,
       targetHeight: 1920,
       characterRefUrl: LOCKED_JAVI_CHARACTER_URL,
@@ -264,6 +384,13 @@ export function loadShortsState(): ShortsStoreState {
   }
 
   let mutatedOnLoad = false;
+  if (
+    !schedule.characterRefUrl ||
+    schedule.characterRefUrl === REALISTIC_JAVI_AVATAR_URL
+  ) {
+    schedule.characterRefUrl = LOCKED_JAVI_CHARACTER_URL;
+    mutatedOnLoad = true;
+  }
 
   // Enforce exact 1..60 order and verify disk artifacts still exist
   const jobs: ShortsVideoJob[] = fresh.jobs.map((baseJob) => {
@@ -273,7 +400,7 @@ export function loadShortsState(): ShortsStoreState {
     const merged: ShortsVideoJob = {
       ...baseJob,
       ...prev,
-      // Keep canonical ordering, slot, topic, and filename authoritative
+      // Keep canonical ordering, slot, topic, companion defaults, and filename authoritative
       videoNumber: baseJob.videoNumber,
       day: baseJob.day,
       slotOfDay: baseJob.slotOfDay,
@@ -281,6 +408,9 @@ export function loadShortsState(): ShortsStoreState {
       description: baseJob.description,
       fileSlug: baseJob.fileSlug,
       outputFilename: baseJob.outputFilename,
+      companionId: prev.companionId || baseJob.companionId,
+      companionName: prev.companionName || baseJob.companionName,
+      targetDurationSec: prev.targetDurationSec || baseJob.targetDurationSec,
     };
 
     // Recover interrupted in-progress jobs once on server boot

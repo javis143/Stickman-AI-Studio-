@@ -8,8 +8,11 @@ import {
   runVoiceAgent,
   runWithAiPool,
 } from "./agents.ts";
-import { buildMixedShortsWav, sliceFullNarrationWavToScenes } from "./shortsAudio.ts";
+import { buildMixedShortsWav } from "./shortsAudio.ts";
 import {
+  JAVI_HOST_VOICE_DIRECTION,
+  getAdaptiveTargetDurationSec,
+  getCompanionForTopic,
   getDoualaClockInfo,
   getShortMp4DiskPath,
   loadShortsState,
@@ -23,7 +26,7 @@ import {
   renderShortServerMp4,
   runShortsQualityChecks,
 } from "./shortsRenderer.ts";
-import { getRenderJobDir } from "./storage.ts";
+import { STORAGE_ROOT, getRenderJobDir } from "./storage.ts";
 
 let activeJobNumber: number | null = null;
 let schedulerTimer: NodeJS.Timeout | null = null;
@@ -67,6 +70,15 @@ function parseHhMmMinutes(hhmm: string): number {
   return Math.max(0, Math.min(23, h)) * 60 + Math.max(0, Math.min(59, m));
 }
 
+function isShortAudioValid(audioUrl?: string): boolean {
+  if (!audioUrl || !audioUrl.startsWith("/storage/")) return false;
+  const rel = audioUrl.replace(/^\/storage\//, "");
+  const resolvedRoot = path.resolve(STORAGE_ROOT);
+  const fullPath = path.resolve(resolvedRoot, rel);
+  if (!fullPath.startsWith(resolvedRoot + path.sep)) return false;
+  return fs.existsSync(fullPath) && fs.statSync(fullPath).size > 1000;
+}
+
 export async function runShortProductionJob(
   videoNumber: number,
   options?: { force?: boolean; restoreMp4Only?: boolean }
@@ -85,6 +97,16 @@ export async function runShortProductionJob(
   if (!target) {
     throw new Error(`Video #${videoNumber} does not exist in the 60-video queue.`);
   }
+
+  const companion = getCompanionForTopic(videoNumber, target.companionId);
+  const targetDurSec = Math.max(
+    30,
+    Math.min(
+      60,
+      Number(target.targetDurationSec) ||
+        getAdaptiveTargetDurationSec(videoNumber, target.topic, target.description)
+    )
+  );
 
   const wasAlreadyApproved = target.status === "approved";
   const alreadyGenerated =
@@ -106,6 +128,9 @@ export async function runShortProductionJob(
 
     updateSingleJob(videoNumber, (job) => ({
       ...job,
+      companionId: companion.id,
+      companionName: companion.name,
+      targetDurationSec: targetDurSec,
       status: "queued",
       attempts: options?.restoreMp4Only ? job.attempts : job.attempts + 1,
       lastError: null,
@@ -125,14 +150,20 @@ export async function runShortProductionJob(
     const failedDueToDuration = String(target.lastError || "")
       .toLowerCase()
       .includes("duration");
+    const hasDualHostDialogue =
+      scenes.some((s) => s.speaker === "companion") &&
+      scenes.some((s) => (s.speaker || "javi") === "javi");
+    const minSavedWords = Math.round(targetDurSec * 1.95);
+    const maxSavedWords = Math.round(targetDurSec * 3.05);
 
     const hasSavedScript =
-      (Boolean(options?.restoreMp4Only) && scenes.length >= 3) ||
+      (Boolean(options?.restoreMp4Only) && scenes.length >= 3 && hasDualHostDialogue) ||
       (!failedDueToDuration &&
         Boolean(researchSummary) &&
-        scenes.length >= 3 &&
-        savedWordCount >= 76 &&
-        savedWordCount <= 96 &&
+        scenes.length >= 4 &&
+        hasDualHostDialogue &&
+        savedWordCount >= minSavedWords &&
+        savedWordCount <= maxSavedWords &&
         (target.status === "script_generated" ||
           target.status === "scenes_generated" ||
           target.status === "failed"));
@@ -142,25 +173,38 @@ export async function runShortProductionJob(
       const resData = await runResearchAgent({
         topic: target.topic,
         sourceText: target.description,
-        audience:
-          "Beginners and curious viewers on YouTube Shorts (30 seconds, clear international English)",
+        audience: `Beginners and curious viewers on YouTube Shorts (${targetDurSec} seconds conversational dual-host explainer, clear international English)`,
       });
       researchSummary = resData.researchSummary;
 
-      // Step 4 & 5: Storyboard & Scene Direction (~30 seconds, 5 concise scenes)
+      // Step 4 & 5: Dual-Host Storyboard & Scene Direction (30 to 60 seconds)
       const isLedTopic = videoNumber === 1;
-      const storyboardPrompt = `Create a tight, engaging 30-second vertical YouTube Short storyboard for JAVI Explains.
+      const targetSceneCount = targetDurSec >= 48 ? 7 : targetDurSec >= 40 ? 6 : 5;
+      const targetWords = Math.round(targetDurSec * 2.45);
+      const minTargetWords = Math.max(78, targetWords - 12);
+      const maxTargetWords = Math.min(156, targetWords + 12);
+
+      const storyboardPrompt = `Create a tight, engaging ${targetDurSec}-second vertical YouTube Short dual-host dialogue storyboard for JAVI Explains.
 
 Topic #${videoNumber}: ${target.topic}
 Brief: ${target.description}
 Technical Research Notes:
 ${researchSummary || target.description}
 
+CHARACTERS ON SCREEN TOGETHER IN EVERY SCENE:
+1. "javi" (Javi — lead educator, confident, enthusiastic, explains core science & mechanics)
+2. "companion" (${companion.name} — ${companion.role}, curious learner who asks sharp beginner questions, voices common misconceptions, and reacts as ideas click)
+
 STRICT REQUIREMENTS:
-- Total spoken narration across ALL 5 scenes combined MUST be 82 to 90 words TOTAL (about 16 to 18 words per scene, 2 crisp sentences per scene). This timing lands right at 28-32 seconds when spoken naturally.
-- Every sentence must be beginner-friendly, technically accurate, punchy, and natural international English.
-- Focus on ONE core concept per video.
-- Build 5 scenes (~5.5 to 6.5 seconds each): Hook -> Problem/Misconception -> Core Mechanism -> Visual Analogy -> Clear Takeaway.
+- Total spoken narration across ALL ${targetSceneCount} scenes combined MUST be ${minTargetWords} to ${maxTargetWords} words TOTAL (~${targetDurSec} seconds when spoken naturally at ~150 words/minute; stays strictly between 30 and 60 seconds).
+- Build ${targetSceneCount} crisp conversational scenes (~5 to 9 seconds each) mixing Javi and ${companion.name}:
+  * Scene 1 ("javi"): Punchy hook introducing the mystery or real-world problem.
+  * Scene 2 ("companion"): ${companion.name} asks a natural curious question or voices the classic beginner misconception (e.g., "Wait, why can't we just...?").
+  * Scene 3..${targetSceneCount - 2} (mostly "javi", optionally one more "companion" follow-up question in longer topics): Javi answers ${companion.name} directly, breaking down the core mechanism and a clear visual analogy.
+  * Second-to-last or middle scene ("companion" when appropriate): ${companion.name} connects the insight or asks a "so what happens if..." question.
+  * Final scene ("javi"): Crisp practical takeaway tying it all together.
+- AT LEAST 2 scenes MUST have speaker: "companion" (${companion.name}), and AT LEAST 3 scenes MUST have speaker: "javi" (Javi). NEVER monologue the entire video with only Javi.
+- Every line should sound like natural two-person dialogue (e.g., Javi addressing ${companion.name}, ${companion.name} reacting warmly), beginner-friendly, technically accurate, and clear international English.
 - Visual types available:
   ${
     isLedTopic
@@ -168,8 +212,12 @@ STRICT REQUIREMENTS:
       : `- Prefer "custom_illustration" for visual hook, mechanism, analogy, and takeaway scenes (at least 3-4 scenes), and "comparison_split" or "diagram_flow" where comparing two states. EVERY scene will render a visual image or shaded diagram.`
   }
 - componentPhotoQuery: provide 2-3 real tangible hardware/physics noun words for Wikipedia photo search (e.g. "electrolytic capacitor", "silicon diode", "digital multimeter", "copper coil", "solar cell"). NEVER include words like "illustration", "diagram", "infographic", "cartoon", or "showing".
-- characterAction: "shocked" | "explaining" | "pointing" | "holding_tool" | "writing_board" | "waving" | "thinking" | "celebrating"
-- characterEmotion: "surprised" | "focused" | "happy" | "excited" | "confused" | "neutral"
+- speaker: strictly "javi" or "companion"
+- speakerName: strictly "Javi" or "${companion.name}"
+- characterAction (for Javi): "shocked" | "explaining" | "pointing" | "holding_tool" | "writing_board" | "waving" | "thinking" | "celebrating"
+- characterEmotion (for Javi): "surprised" | "focused" | "happy" | "excited" | "confused" | "neutral"
+- companionAction (for ${companion.name}): "thinking" | "pointing" | "shocked" | "explaining" | "celebrating" | "waving" | "idle" | "holding_tool"
+- companionEmotion (for ${companion.name}): "confused" | "surprised" | "focused" | "excited" | "happy" | "neutral"
 - cameraMotion: "static" | "slow_push" | "pan_left" | "pan_right" | "shake"
 - transition: "cut" | "fade" | "slide"
 - sfx: "spark" | "warning" | "click" | "whoosh" | "pop" | "ding" | "none"`;
@@ -185,11 +233,15 @@ STRICT REQUIREMENTS:
             type: Type.OBJECT,
             properties: {
               title: { type: Type.STRING },
+              speaker: { type: Type.STRING },
+              speakerName: { type: Type.STRING },
               narration: { type: Type.STRING },
               durationSec: { type: Type.NUMBER },
               visualType: { type: Type.STRING },
               characterAction: { type: Type.STRING },
               characterEmotion: { type: Type.STRING },
+              companionAction: { type: Type.STRING },
+              companionEmotion: { type: Type.STRING },
               cameraMotion: { type: Type.STRING },
               transition: { type: Type.STRING },
               sfx: { type: Type.STRING },
@@ -204,11 +256,15 @@ STRICT REQUIREMENTS:
             },
             required: [
               "title",
+              "speaker",
+              "speakerName",
               "narration",
               "durationSec",
               "visualType",
               "characterAction",
               "characterEmotion",
+              "companionAction",
+              "companionEmotion",
               "cameraMotion",
               "transition",
               "sfx",
@@ -224,7 +280,7 @@ STRICT REQUIREMENTS:
       required: ["scriptTitle", "hookSummary", "scenes"],
     };
 
-    const callStoryboard = (model: string, maxAttempts = 2, timeoutMs = 26000) =>
+    const callStoryboard = (model: string, maxAttempts = 2, timeoutMs = 28000) =>
       runWithAiPool(
         (ai) =>
           ai.models.generateContent({
@@ -232,7 +288,7 @@ STRICT REQUIREMENTS:
             contents: storyboardPrompt,
             config: {
               systemInstruction:
-                "You are JAVI Explains' lead educational animation director. Write crisp 30-second scripts verified for beginner clarity and technical accuracy. Return valid JSON.",
+                `You are JAVI Explains' lead educational animation director. Write crisp ${targetDurSec}-second dual-host dialogue scripts between Javi and ${companion.name}, verified for beginner clarity and technical accuracy. Return valid JSON.`,
               responseMimeType: "application/json",
               responseSchema: storyboardSchema,
               ...(model === "gemini-4-hydrogen"
@@ -251,7 +307,7 @@ STRICT REQUIREMENTS:
 
     let planRes;
     try {
-      planRes = await callStoryboard("gemini-4-hydrogen", 2, 24000);
+      planRes = await callStoryboard("gemini-4-hydrogen", 2, 26000);
     } catch {
       await new Promise((r) => setTimeout(r, 1200));
       try {
@@ -261,10 +317,9 @@ STRICT REQUIREMENTS:
         if (info.status !== 503 && info.status !== 429) {
           throw liteErr;
         }
-        // Brief demand-spike cooldown before final recovery attempt
         await new Promise((r) => setTimeout(r, 4000));
         try {
-          planRes = await callStoryboard("gemini-4-hydrogen", 2, 26000);
+          planRes = await callStoryboard("gemini-4-hydrogen", 2, 28000);
         } catch {
           planRes = await callStoryboard("gemini-3.1-flash-lite", 2, 30000);
         }
@@ -277,25 +332,40 @@ STRICT REQUIREMENTS:
       scenes?: Array<Partial<ShortsScenePlan>>;
     };
 
-    const rawScenes = Array.isArray(parsedPlan.scenes) ? parsedPlan.scenes.slice(0, 6) : [];
+    const rawScenes = Array.isArray(parsedPlan.scenes) ? parsedPlan.scenes.slice(0, 8) : [];
     if (rawScenes.length < 3) {
       throw new Error("Storyboard agent returned fewer than 3 usable scenes.");
     }
 
       let cursor = 0;
       scenes = rawScenes.map((s, idx) => {
-        const dur = Math.max(3.5, Math.min(8.5, Number(s.durationSec) || 5.8));
+        const rawSpeaker = String(s.speaker || "").trim().toLowerCase();
+        const rawSpeakerName = String(s.speakerName || "").trim().toLowerCase();
+        const isCompanion =
+          rawSpeaker === "companion" ||
+          rawSpeakerName === companion.name.toLowerCase();
+        const speaker: "javi" | "companion" = isCompanion ? "companion" : "javi";
+        const speakerName = speaker === "companion" ? companion.name : "Javi";
+
+        const dur = Math.max(
+          2.8,
+          Math.min(11.0, Number(s.durationSec) || Number((targetDurSec / rawScenes.length).toFixed(1)))
+        );
         const item: ShortsScenePlan = {
           id: `short_${videoNumber}_s${idx + 1}`,
           order: idx + 1,
           title: (s.title || `Scene ${idx + 1}`).trim(),
+          speaker,
+          speakerName,
           narration: (s.narration || "").trim(),
           durationSec: dur,
           startSec: Number(cursor.toFixed(2)),
           endSec: Number((cursor + dur).toFixed(2)),
           visualType: (s.visualType || "diagram_flow").trim(),
-          characterAction: (s.characterAction || "explaining").trim(),
-          characterEmotion: (s.characterEmotion || "happy").trim(),
+          characterAction: (s.characterAction || (speaker === "javi" ? "explaining" : "thinking")).trim(),
+          characterEmotion: (s.characterEmotion || (speaker === "javi" ? "happy" : "focused")).trim(),
+          companionAction: (s.companionAction || (speaker === "companion" ? "thinking" : "explaining")).trim(),
+          companionEmotion: (s.companionEmotion || (speaker === "companion" ? "confused" : "focused")).trim(),
           cameraMotion: (s.cameraMotion || "slow_push").trim(),
           transition: (s.transition || "fade").trim(),
           sfx: (s.sfx || "pop").trim(),
@@ -312,19 +382,37 @@ STRICT REQUIREMENTS:
         return item;
       });
 
+      // Guarantee Javi + Companion both speak in the script
+      if (!scenes.some((s) => s.speaker === "companion") && scenes.length >= 2) {
+        scenes[1] = {
+          ...scenes[1],
+          speaker: "companion",
+          speakerName: companion.name,
+          companionAction: "thinking",
+          companionEmotion: "confused",
+        };
+      }
+      if (!scenes.some((s) => s.speaker === "javi") && scenes.length >= 1) {
+        scenes[0] = {
+          ...scenes[0],
+          speaker: "javi",
+          speakerName: "Javi",
+        };
+      }
+
       const totalWords = scenes.reduce(
         (sum, s) => sum + (s.narration ? s.narration.trim().split(/\s+/).filter(Boolean).length : 0),
         0
       );
 
-      if (totalWords < 72 || totalWords > 88) {
+      if (totalWords < minTargetWords - 6 || totalWords > maxTargetWords + 8) {
         try {
           const trimRes = await runWithAiPool(
             (ai) =>
               ai.models.generateContent({
                 model: "gemini-3.1-flash-lite",
-                contents: `Rewrite these ${scenes.length} YouTube Short narration lines so the TOTAL word count across all lines combined is strictly 78 to 85 words (target ~30 seconds spoken at a natural pace). Keep technical accuracy and punchy beginner clarity. Return JSON { "narrations": string[] } with exact length ${scenes.length}.\n\nLines:\n${JSON.stringify(
-                  scenes.map((s) => s.narration)
+                contents: `Rewrite these ${scenes.length} conversational dual-host YouTube Short lines (between Javi and ${companion.name}) so the TOTAL word count across all lines combined is strictly ${minTargetWords} to ${maxTargetWords} words (target ~${targetDurSec} seconds spoken at a natural pace, staying between 30 and 60 seconds). Preserve each scene's speaker role, technical accuracy, and beginner clarity. Return JSON { "narrations": string[] } with exact length ${scenes.length}.\n\nLines:\n${JSON.stringify(
+                  scenes.map((s) => ({ speaker: s.speakerName || "Javi", narration: s.narration }))
                 )}`,
                 config: {
                   responseMimeType: "application/json",
@@ -371,38 +459,89 @@ STRICT REQUIREMENTS:
       }));
     }
 
-    // Step 6 & 7: Single-call Full-Video English Narration + Scene Visuals (resumable)
-    const allScenesHaveAudio = scenes.every(
-      (s) =>
-        !s.narration.trim() ||
-        (Boolean(s.audioUrl) && Number(s.audioDurationSec || 0) > 0.5)
-    );
+    // Step 6: Per-Scene Speaker-Specific Multi-Voice Synthesis (Javi=Puck, Companion=Fenrir/Kore)
+    let cursorSec = 0;
+    for (let i = 0; i < scenes.length; i++) {
+      const sc = scenes[i];
+      const text = sc.narration.trim();
+      const speaker: "javi" | "companion" =
+        sc.speaker === "companion" ? "companion" : "javi";
+      const speakerName = speaker === "companion" ? companion.name : "Javi";
 
-    if (!allScenesHaveAudio) {
-      const voiceDirection =
-        "A friendly, confident, engaging male electronics educator speaking in clear, natural international English at a steady conversational pace with natural emphasis.";
-      const combinedNarration = scenes
-        .map((s) => s.narration.trim())
-        .filter(Boolean)
-        .join(" ");
+      if (!text) {
+        const dur = Math.max(1.5, Number(sc.durationSec) || 2.5);
+        const startSec = Number(cursorSec.toFixed(2));
+        cursorSec += dur;
+        scenes[i] = {
+          ...sc,
+          speaker,
+          speakerName,
+          durationSec: dur,
+          startSec,
+          endSec: Number(cursorSec.toFixed(2)),
+        };
+        continue;
+      }
 
-      // Gentle breather so rapid storyboard-to-voice transition stays well within API rate limits
-      await new Promise((r) => setTimeout(r, 1200));
+      const alreadyHasValidAudio =
+        isShortAudioValid(sc.audioUrl) && Number(sc.audioDurationSec || 0) > 0.5;
 
-      const fullVoiceRes = await runVoiceAgent({
-        projectId: `short_${videoNumber}`,
-        sceneId: "full_narration",
-        model: "gemini-3.8-flash-tts",
-        text: combinedNarration,
-        voiceDirection,
-        voiceName: "Puck",
-      });
+      if (!alreadyHasValidAudio) {
+        if (i === 0) {
+          await new Promise((r) => setTimeout(r, 900));
+        } else {
+          await new Promise((r) => setTimeout(r, 280));
+        }
 
-      scenes = sliceFullNarrationWavToScenes({
-        fullAudioUrl: fullVoiceRes.audioUrl,
-        videoNumber,
-        scenes,
-      });
+        const voiceName = speaker === "companion" ? companion.voiceName : "Puck";
+        const voiceDirection =
+          speaker === "companion"
+            ? companion.voiceDirection
+            : JAVI_HOST_VOICE_DIRECTION;
+
+        const voiceRes = await runVoiceAgent({
+          projectId: `short_${videoNumber}`,
+          sceneId: `${sc.id}_${speaker}`,
+          model: "gemini-3.8-flash-lite-tts",
+          text,
+          voiceDirection,
+          voiceName,
+        });
+
+        const dur = Math.max(
+          1.8,
+          Number((voiceRes.durationSeconds + 0.16).toFixed(2))
+        );
+        const startSec = Number(cursorSec.toFixed(2));
+        cursorSec += dur;
+
+        scenes[i] = {
+          ...sc,
+          speaker,
+          speakerName,
+          audioUrl: voiceRes.audioUrl,
+          audioDurationSec: voiceRes.durationSeconds,
+          durationSec: dur,
+          startSec,
+          endSec: Number(cursorSec.toFixed(2)),
+          speechEnvelope: voiceRes.speechEnvelope,
+        };
+      } else {
+        const dur = Math.max(
+          1.8,
+          Number((sc.durationSec || sc.audioDurationSec || 4).toFixed(2))
+        );
+        const startSec = Number(cursorSec.toFixed(2));
+        cursorSec += dur;
+        scenes[i] = {
+          ...sc,
+          speaker,
+          speakerName,
+          durationSec: dur,
+          startSec,
+          endSec: Number(cursorSec.toFixed(2)),
+        };
+      }
     }
 
     // Generate rich photos & shaded diagrams for ALL scenes in Videos #2-#60 (and any custom_illustration in #1)

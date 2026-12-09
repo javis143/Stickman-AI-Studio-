@@ -17,8 +17,82 @@ export function getDownloadUrl(storageUrl: string, filename: string): string {
   return storageUrl;
 }
 
+const inFlightBlobFetches = new Map<string, Promise<Blob>>();
+
+async function fetchWithTimeout(
+  url: string,
+  timeoutMs = 45000
+): Promise<Response> {
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, {
+      method: "GET",
+      credentials: "same-origin",
+      cache: "no-store",
+      signal: controller.signal,
+    });
+  } catch (err) {
+    if (err instanceof DOMException && err.name === "AbortError") {
+      throw new Error(
+        "Download timed out while fetching the video from the server. Please check your connection and try again."
+      );
+    }
+    throw err;
+  } finally {
+    window.clearTimeout(timer);
+  }
+}
+
+export async function fetchVerifiedAssetBlob(
+  storageUrl: string,
+  filename: string
+): Promise<Blob> {
+  const endpoint = getDownloadUrl(storageUrl, filename);
+  const existing = inFlightBlobFetches.get(endpoint);
+  if (existing) {
+    return existing;
+  }
+
+  const task = (async () => {
+    const res = await fetchWithTimeout(endpoint, 45000);
+    const ct = (res.headers.get("content-type") || "").toLowerCase();
+
+    if (ct.includes("text/html")) {
+      throw new Error(
+        "Cloud Run authentication cookie check intercepted this file download inside the iframe. Please open the app in a new tab to download MP4 files instantly without restrictions."
+      );
+    }
+
+    if (!res.ok) {
+      throw new Error(`Could not download ${filename} (HTTP ${res.status}).`);
+    }
+
+    const rawBlob = await res.blob();
+    if (rawBlob.size < 64) {
+      throw new Error(`Downloaded file ${filename} was empty or incomplete.`);
+    }
+
+    if (filename.toLowerCase().endsWith(".mp4") && rawBlob.type !== "video/mp4") {
+      return new Blob([rawBlob], { type: "video/mp4" });
+    }
+    return rawBlob;
+  })();
+
+  inFlightBlobFetches.set(endpoint, task);
+  try {
+    return await task;
+  } finally {
+    inFlightBlobFetches.delete(endpoint);
+  }
+}
+
 export function triggerBlobDownload(blob: Blob, filename: string): string {
-  const blobUrl = window.URL.createObjectURL(blob);
+  const typedBlob =
+    filename.toLowerCase().endsWith(".mp4") && blob.type !== "video/mp4"
+      ? new Blob([blob], { type: "video/mp4" })
+      : blob;
+  const blobUrl = window.URL.createObjectURL(typedBlob);
   const a = document.createElement("a");
   a.style.display = "none";
   a.href = blobUrl;
@@ -29,7 +103,7 @@ export function triggerBlobDownload(blob: Blob, filename: string): string {
   setTimeout(() => {
     a.remove();
     window.URL.revokeObjectURL(blobUrl);
-  }, 120000);
+  }, 300000);
   return blobUrl;
 }
 
@@ -42,31 +116,14 @@ export async function downloadVideoOrAsset(
     a.style.display = "none";
     a.href = storageUrl;
     a.download = filename;
+    a.rel = "noopener";
     document.body.appendChild(a);
     a.click();
     setTimeout(() => a.remove(), 2000);
     return storageUrl;
   }
 
-  const endpoint = getDownloadUrl(storageUrl, filename);
-  const res = await fetch(endpoint, {
-    method: "GET",
-    credentials: "same-origin",
-    cache: "no-store",
-  });
-
-  const ct = (res.headers.get("content-type") || "").toLowerCase();
-  if (ct.includes("text/html")) {
-    throw new Error(
-      "Cloud Run authentication cookie check intercepted this file download inside the iframe. Please open the app in a new tab to download MP4 files instantly without restrictions."
-    );
-  }
-
-  if (!res.ok) {
-    throw new Error(`Could not download ${filename} (HTTP ${res.status}).`);
-  }
-
-  const blob = await res.blob();
+  const blob = await fetchVerifiedAssetBlob(storageUrl, filename);
   return triggerBlobDownload(blob, filename);
 }
 
@@ -80,18 +137,24 @@ export async function downloadShortMp4WithVault(
     height?: number | null;
     fileSizeBytes?: number | null;
   }
-): Promise<{ readyBlobUrl: string; directServerUrl: string | null }> {
+): Promise<{
+  readyBlobUrl: string;
+  directServerUrl: string | null;
+  fileSizeBytes: number | null;
+}> {
   if (mp4Url && mp4Url.startsWith("blob:")) {
     const a = document.createElement("a");
     a.style.display = "none";
     a.href = mp4Url;
     a.download = outputFilename;
+    a.rel = "noopener";
     document.body.appendChild(a);
     a.click();
     setTimeout(() => a.remove(), 2000);
     return {
       readyBlobUrl: mp4Url,
       directServerUrl: null,
+      fileSizeBytes: meta?.fileSizeBytes ?? null,
     };
   }
 
@@ -104,78 +167,65 @@ export async function downloadShortMp4WithVault(
     existingVault.outputFilename === outputFilename &&
     (!meta?.fileSizeBytes || existingVault.fileSizeBytes === meta.fileSizeBytes)
   ) {
-    const readyBlobUrl = triggerBlobDownload(existingVault.mp4Blob, outputFilename);
+    const readyBlobUrl = triggerBlobDownload(
+      existingVault.mp4Blob,
+      outputFilename
+    );
     return {
       readyBlobUrl,
-      directServerUrl: mp4Url && mp4Url.startsWith("/storage/") ? getDownloadUrl(mp4Url, outputFilename) : null,
+      directServerUrl: null,
+      fileSizeBytes: existingVault.fileSizeBytes,
     };
   }
 
-  // 2. Fetch via fetch blob to guarantee zero proxy cookie-check redirection issues and trigger reliable blob download
-  if (mp4Url && mp4Url.startsWith("/storage/")) {
-    const endpoint = getDownloadUrl(mp4Url, outputFilename);
+  // 2. Fetch into a verified in-memory MP4 Blob (deduplicated + timeout guarded)
+  if (mp4Url) {
     try {
-      const res = await fetch(endpoint, {
-        method: "GET",
-        credentials: "same-origin",
-        cache: "no-store",
-      });
-      const ct = (res.headers.get("content-type") || "").toLowerCase();
-      if (res.ok && !ct.includes("text/html")) {
-        const blob = await res.blob();
-        const readyBlobUrl = triggerBlobDownload(blob, outputFilename);
+      const blob = await fetchVerifiedAssetBlob(mp4Url, outputFilename);
+      const readyBlobUrl = triggerBlobDownload(blob, outputFilename);
 
-        void saveVideoToVault({
-          videoNumber,
-          outputFilename,
-          mp4Blob: blob,
-          durationSec: meta?.durationSec ?? null,
-          width: meta?.width ?? null,
-          height: meta?.height ?? null,
-          fileSizeBytes: blob.size,
-          savedAt: new Date().toISOString(),
-        }).catch(() => {});
+      void saveVideoToVault({
+        videoNumber,
+        outputFilename,
+        mp4Blob: blob,
+        durationSec: meta?.durationSec ?? null,
+        width: meta?.width ?? null,
+        height: meta?.height ?? null,
+        fileSizeBytes: blob.size,
+        savedAt: new Date().toISOString(),
+      }).catch(() => {});
 
+      return {
+        readyBlobUrl,
+        directServerUrl: null,
+        fileSizeBytes: blob.size,
+      };
+    } catch (err) {
+      if (existingVault?.mp4Blob) {
+        const readyBlobUrl = triggerBlobDownload(
+          existingVault.mp4Blob,
+          outputFilename
+        );
         return {
           readyBlobUrl,
-          directServerUrl: endpoint,
+          directServerUrl: null,
+          fileSizeBytes: existingVault.fileSizeBytes,
         };
       }
-      if (ct.includes("text/html")) {
-        throw new Error(
-          "Cloud Run authentication cookie check intercepted this file download inside the iframe. Please open the app in a new tab to download MP4 files instantly without restrictions."
-        );
-      }
-    } catch (err) {
-      if (err instanceof Error && err.message.includes("cookie check")) {
-        throw err;
-      }
+      throw err;
     }
   }
 
   if (existingVault?.mp4Blob) {
-    const readyBlobUrl = triggerBlobDownload(existingVault.mp4Blob, outputFilename);
+    const readyBlobUrl = triggerBlobDownload(
+      existingVault.mp4Blob,
+      outputFilename
+    );
     return {
       readyBlobUrl,
       directServerUrl: null,
+      fileSizeBytes: existingVault.fileSizeBytes,
     };
-  }
-
-  if (mp4Url) {
-    const endpoint = getDownloadUrl(mp4Url, outputFilename);
-    const res = await fetch(endpoint, {
-      method: "GET",
-      credentials: "same-origin",
-      cache: "no-store",
-    });
-    if (res.ok) {
-      const blob = await res.blob();
-      const readyBlobUrl = triggerBlobDownload(blob, outputFilename);
-      return {
-        readyBlobUrl,
-        directServerUrl: endpoint,
-      };
-    }
   }
 
   throw new Error(

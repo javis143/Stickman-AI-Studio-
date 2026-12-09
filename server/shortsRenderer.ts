@@ -5,6 +5,7 @@ import path from "path";
 import { promisify } from "util";
 import { encodeMp4FromFrames, probeMp4File, type ProbeSummary } from "./ffmpeg.ts";
 import {
+  getCompanionForTopic,
   getShortMp4DiskPath,
   type ShortsQaCheck,
   type ShortsScenePlan,
@@ -89,264 +90,561 @@ function drawRoundedRect(
   ctx.roundRect(x, y, w, h, r);
 }
 
-function drawJaviCharacter(
+function drawClassicShortHand(
   ctx: SKRSContext2D,
   x: number,
   y: number,
-  scale: number,
-  action: string,
-  emotion: string,
-  localTime: number,
-  speechLevel: number
+  angleRad: number,
+  gesture: "point" | "open" | "fist" | "relaxed",
+  inkColor: string,
+  lw: number
 ): void {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(angleRad);
+  ctx.strokeStyle = inkColor;
+  ctx.fillStyle = inkColor;
+  ctx.lineCap = "round";
+  ctx.lineJoin = "round";
+
+  if (gesture === "point") {
+    ctx.beginPath();
+    ctx.arc(0, 0, 3.6, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.lineWidth = Math.max(2.6, lw * 0.72);
+    ctx.beginPath();
+    ctx.moveTo(1.5, -0.5);
+    ctx.lineTo(10.5, -0.5);
+    ctx.stroke();
+  } else if (gesture === "fist") {
+    ctx.beginPath();
+    ctx.arc(0, 0, 4.3, 0, Math.PI * 2);
+    ctx.fill();
+  } else {
+    ctx.lineWidth = Math.max(3.0, lw * 0.85);
+    ctx.beginPath();
+    ctx.arc(1.5, 0, 5.2, -Math.PI * 0.78, Math.PI * 0.68);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+function drawShortCharacter(
+  ctx: SKRSContext2D,
+  options: {
+    role: "javi" | "alex" | "maya";
+    label: string;
+    x: number;
+    y: number;
+    scale: number;
+    action: string;
+    emotion: string;
+    localTime: number;
+    speechLevel: number;
+    isSpeaking: boolean;
+  }
+): void {
+  const {
+    role,
+    label,
+    x,
+    y,
+    scale,
+    action,
+    emotion,
+    localTime,
+    speechLevel,
+    isSpeaking,
+  } = options;
+
   ctx.save();
   ctx.translate(x, y);
   ctx.scale(scale, scale);
 
-  const lw = 4.6;
-  ctx.strokeStyle = JAVI_PALETTE.ink;
-  ctx.fillStyle = JAVI_PALETTE.ink;
+  const inkColor = "#0F172A";
+  const accentHex =
+    role === "javi" ? JAVI_PALETTE.green : role === "maya" ? "#0F766E" : "#D97706";
+  const lw = role === "maya" ? 4.2 : 4.5;
+
+  const breathe = Math.sin(localTime * 2.3 + (role === "javi" ? 0 : 1.1)) * 1.3;
+  const bob =
+    action === "walking"
+      ? Math.abs(Math.sin(localTime * 8)) * -7.5
+      : action === "celebrating"
+      ? Math.abs(Math.sin(localTime * 6)) * -10
+      : action === "shocked"
+      ? Math.sin(localTime * 26) * 2.5
+      : breathe;
+
+  const walkSwing = action === "walking" ? Math.sin(localTime * 8) * 22 : 0;
+  const gestureWave = Math.sin(localTime * 5.2);
+  const headTilt =
+    action === "thinking"
+      ? -0.06
+      : speechLevel > 0.15
+      ? Math.sin(localTime * 4.5) * 0.032
+      : !isSpeaking
+      ? Math.sin(localTime * 2.1) * 0.02 + (role === "javi" ? 0.02 : -0.02)
+      : Math.sin(localTime * 1.7) * 0.015;
+
+  // 1. Clean simple floor shadow
+  ctx.fillStyle = "rgba(15, 23, 42, 0.08)";
+  ctx.beginPath();
+  ctx.ellipse(0, 75, 28, 5.5, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // 2. Classic stick legs & simple rounded oval feet
+  const hipY = 14 + bob;
+  const leftFootX = action === "walking" ? -12 + walkSwing : -11.5;
+  const rightFootX = action === "walking" ? 12 - walkSwing : 11.5;
+  const leftFootLift = action === "walking" ? Math.max(0, Math.sin(localTime * 8)) * 6 : 0;
+  const rightFootLift = action === "walking" ? Math.max(0, -Math.sin(localTime * 8)) * 6 : 0;
+  const leftKneeX = leftFootX * 0.65 - 1;
+  const rightKneeX = rightFootX * 0.65 + 1;
+
+  ctx.strokeStyle = inkColor;
   ctx.lineWidth = lw;
   ctx.lineCap = "round";
   ctx.lineJoin = "round";
-
-  const bob =
-    action === "walking"
-      ? Math.abs(Math.sin(localTime * 8)) * -8
-      : action === "celebrating"
-      ? Math.abs(Math.sin(localTime * 6)) * -12
-      : action === "shocked"
-      ? Math.sin(localTime * 28) * 3
-      : Math.sin(localTime * 2.4) * 2.5;
-
-  const walkSwing = action === "walking" ? Math.sin(localTime * 8) * 24 : 0;
-  const gestureWave = Math.sin(localTime * 5.2);
-
-  // Legs
-  const hipY = 12 + bob;
-  const leftFootX = action === "walking" ? -18 + walkSwing : -20;
-  const rightFootX = action === "walking" ? 18 - walkSwing : 20;
-  const leftKneeX = leftFootX * 0.5 - 3;
-  const rightKneeX = rightFootX * 0.5 + 3;
-
   ctx.beginPath();
-  ctx.moveTo(-4, hipY);
-  ctx.lineTo(leftKneeX, hipY + 32);
-  ctx.lineTo(leftFootX, 74);
-  ctx.moveTo(4, hipY);
-  ctx.lineTo(rightKneeX, hipY + 32);
-  ctx.lineTo(rightFootX, 74);
+  ctx.moveTo(-6.5, hipY - 2);
+  ctx.lineTo(leftKneeX, hipY + 28);
+  ctx.lineTo(leftFootX, 68 - leftFootLift);
+  ctx.moveTo(6.5, hipY - 2);
+  ctx.lineTo(rightKneeX, hipY + 28);
+  ctx.lineTo(rightFootX, 68 - rightFootLift);
   ctx.stroke();
 
-  // Shirt torso (white shirt + black outline matching reference)
-  const shoulderY = -44 + bob;
-  ctx.save();
-  ctx.fillStyle = JAVI_PALETTE.surface;
-  ctx.strokeStyle = JAVI_PALETTE.ink;
-  ctx.lineWidth = 3.4;
+  ctx.fillStyle = inkColor;
   ctx.beginPath();
-  ctx.moveTo(-15, shoulderY + 2);
-  ctx.lineTo(15, shoulderY + 2);
-  ctx.lineTo(17, hipY + 3);
-  ctx.lineTo(-17, hipY + 3);
+  ctx.ellipse(leftFootX - 6, 70 - leftFootLift, 9.5, 3.8, 0, 0, Math.PI * 2);
+  ctx.ellipse(rightFootX + 6, 70 - rightFootLift, 9.5, 3.8, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // 3. Sleek tapered stickman silhouette torso (never square or boxy)
+  const shoulderY = -36 + bob;
+  const hemY = role === "maya" ? hipY + 6 : hipY;
+  const baseFill = role === "alex" ? "#1E293B" : "#FFFFFF";
+
+  ctx.save();
+  ctx.fillStyle = baseFill;
+  ctx.strokeStyle = inkColor;
+  ctx.lineWidth = lw * 0.92;
+  ctx.lineJoin = "round";
+
+  ctx.beginPath();
+  ctx.moveTo(-10, shoulderY + 2);
+  ctx.quadraticCurveTo(0, shoulderY - 1, 10, shoulderY + 2);
+  ctx.quadraticCurveTo(16.5, shoulderY + 24, 15.5, hemY - 2);
+  ctx.quadraticCurveTo(0, hemY + 4, -15.5, hemY - 2);
+  ctx.quadraticCurveTo(-16.5, shoulderY + 24, -10, shoulderY + 2);
   ctx.closePath();
   ctx.fill();
+
+  if (baseFill === "#FFFFFF") {
+    ctx.save();
+    ctx.clip();
+    ctx.fillStyle = "rgba(148, 163, 184, 0.24)";
+    ctx.beginPath();
+    ctx.moveTo(6, shoulderY);
+    ctx.quadraticCurveTo(17, shoulderY + 24, 16, hemY + 4);
+    ctx.lineTo(-16, hemY + 4);
+    ctx.lineTo(-16, hemY - 6);
+    ctx.quadraticCurveTo(6, hemY - 5, 6, shoulderY);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+  }
   ctx.stroke();
+
+  if (role === "alex") {
+    ctx.strokeStyle = "#F59E0B";
+    ctx.lineWidth = 2.0;
+    ctx.beginPath();
+    ctx.moveTo(-4, shoulderY + 5);
+    ctx.lineTo(-4.5, shoulderY + 19);
+    ctx.moveTo(4, shoulderY + 5);
+    ctx.lineTo(4.5, shoulderY + 19);
+    ctx.stroke();
+  } else if (role === "maya") {
+    ctx.fillStyle = "#0F766E";
+    ctx.beginPath();
+    ctx.moveTo(-6, shoulderY + 2);
+    ctx.lineTo(6, shoulderY + 2);
+    ctx.lineTo(0, shoulderY + 17);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.strokeStyle = inkColor;
+    ctx.lineWidth = 2.0;
+    ctx.beginPath();
+    ctx.moveTo(0, shoulderY + 17);
+    ctx.lineTo(0, hemY + 1);
+    ctx.stroke();
+  } else {
+    // Javi: bold-outlined emerald green tie (#22C55E) matching original Javi avatar
+    const tieSway = Math.sin(localTime * 3.2) * 1.0;
+    ctx.fillStyle = JAVI_PALETTE.green;
+    ctx.strokeStyle = inkColor;
+    ctx.lineWidth = 2.5;
+    ctx.lineJoin = "round";
+
+    ctx.beginPath();
+    ctx.moveTo(-2.5, shoulderY + 10);
+    ctx.lineTo(2.5, shoulderY + 10);
+    ctx.lineTo(6.2 + tieSway, shoulderY + 28);
+    ctx.lineTo(tieSway, shoulderY + 37);
+    ctx.lineTo(-6.2 + tieSway, shoulderY + 28);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.roundRect(-4.0, shoulderY + 3, 8.0, 7.2, 2.5);
+    ctx.fill();
+    ctx.stroke();
+  }
   ctx.restore();
 
-  // Collar + Iconic bright green tie (#22C55E)
-  ctx.save();
-  ctx.strokeStyle = JAVI_PALETTE.ink;
-  ctx.lineWidth = 2.5;
-  ctx.beginPath();
-  ctx.moveTo(-7, shoulderY + 2);
-  ctx.lineTo(0, shoulderY + 10);
-  ctx.lineTo(7, shoulderY + 2);
-  ctx.stroke();
+  // 4. Classic smooth curved stickman arms & simple C-loop hands
+  let lElbowX = -22;
+  let lElbowY = shoulderY + 22;
+  let lHandX = -26;
+  let lHandY = shoulderY + 42;
+  let lGesture: "point" | "open" | "fist" | "relaxed" = "relaxed";
 
-  ctx.fillStyle = JAVI_PALETTE.green;
-  ctx.strokeStyle = JAVI_PALETTE.ink;
-  ctx.lineWidth = 2.4;
-  ctx.beginPath();
-  ctx.moveTo(0, shoulderY + 6);
-  ctx.lineTo(7, shoulderY + 18);
-  ctx.lineTo(0, shoulderY + 36);
-  ctx.lineTo(-7, shoulderY + 18);
-  ctx.closePath();
-  ctx.fill();
-  ctx.stroke();
-  ctx.restore();
+  let rElbowX = 22;
+  let rElbowY = shoulderY + 22;
+  let rHandX = 26;
+  let rHandY = shoulderY + 42;
+  let rGesture: "point" | "open" | "fist" | "relaxed" = "relaxed";
 
-  // Arms
-  let lElbowX = -24;
-  let lElbowY = shoulderY + 24;
-  let lHandX = -30;
-  let lHandY = shoulderY + 46;
-  let rElbowX = 24;
-  let rElbowY = shoulderY + 24;
-  let rHandX = 32;
-  let rHandY = shoulderY + 44;
-
-  const speechGesture = Math.sin(localTime * 7.2) * (0.4 + speechLevel * 1.1);
+  const speechGesture = Math.sin(localTime * 7.0) * (0.4 + speechLevel * 1.1);
 
   if (action === "pointing") {
-    rElbowX = 28;
-    rElbowY = shoulderY - 22;
-    rHandX = 42;
-    rHandY = shoulderY - 56 + speechGesture * 4;
-    lHandX = -24;
-    lHandY = shoulderY + 36;
+    rElbowX = 26;
+    rElbowY = shoulderY - 14;
+    rHandX = 38;
+    rHandY = shoulderY - 44 + speechGesture * 3.5;
+    rGesture = "point";
+    lElbowX = -20;
+    lElbowY = shoulderY + 22;
+    lHandX = -22;
+    lHandY = shoulderY + 38;
+    lGesture = "relaxed";
   } else if (action === "explaining") {
-    lElbowX = -28;
+    lElbowX = -26;
     lElbowY = shoulderY + 14;
-    lHandX = -46;
-    lHandY = shoulderY + 2 + speechGesture * 7;
-    rElbowX = 28;
+    lHandX = -38;
+    lHandY = shoulderY - 2 + speechGesture * 6;
+    lGesture = "open";
+    rElbowX = 26;
     rElbowY = shoulderY + 14;
-    rHandX = 48;
-    rHandY = shoulderY + 4 - speechGesture * 7;
+    rHandX = 40;
+    rHandY = shoulderY - 1 - speechGesture * 6;
+    rGesture = "open";
   } else if (action === "thinking") {
     rElbowX = 22;
-    rElbowY = shoulderY + 10;
-    rHandX = 10;
-    rHandY = shoulderY - 18;
-    lElbowX = -22;
-    lElbowY = shoulderY + 22;
-    lHandX = -8;
-    lHandY = shoulderY + 30;
+    rElbowY = shoulderY + 12;
+    rHandX = 11;
+    rHandY = shoulderY - 12;
+    rGesture = "fist";
+    lElbowX = -20;
+    lElbowY = shoulderY + 23;
+    lHandX = -9;
+    lHandY = shoulderY + 31;
+    lGesture = "relaxed";
   } else if (action === "shocked" || action === "celebrating") {
-    lElbowX = -32;
-    lElbowY = shoulderY - 12;
-    lHandX = -40;
-    lHandY = shoulderY - 38 + gestureWave * 6;
-    rElbowX = 32;
-    rElbowY = shoulderY - 12;
-    rHandX = 40;
-    rHandY = shoulderY - 38 - gestureWave * 6;
+    lElbowX = -27;
+    lElbowY = shoulderY - 6;
+    lHandX = -36;
+    lHandY = shoulderY - 34 + gestureWave * 5;
+    lGesture = "open";
+    rElbowX = 27;
+    rElbowY = shoulderY - 6;
+    rHandX = 36;
+    rHandY = shoulderY - 34 - gestureWave * 5;
+    rGesture = "open";
   } else if (action === "waving") {
-    rElbowX = 32;
-    rElbowY = shoulderY - 10;
-    rHandX = 46 + Math.sin(localTime * 11) * 14;
-    rHandY = shoulderY - 36;
+    rElbowX = 29;
+    rElbowY = shoulderY - 8;
+    rHandX = 42 + Math.sin(localTime * 11) * 11;
+    rHandY = shoulderY - 34;
+    rGesture = "open";
   } else if (action === "writing_board" || action === "holding_tool") {
     rElbowX = 26;
-    rElbowY = shoulderY - 24;
-    rHandX = 40 + Math.sin(localTime * 8) * 12;
-    rHandY = shoulderY - 54 + Math.cos(localTime * 6) * 6;
+    rElbowY = shoulderY - 18;
+    rHandX = 38 + Math.sin(localTime * 8) * 10;
+    rHandY = shoulderY - 46 + Math.cos(localTime * 6) * 5;
+    rGesture = action === "holding_tool" ? "fist" : "point";
+  } else if (action === "walking") {
+    lHandX = -19 - walkSwing * 0.55;
+    lHandY = shoulderY + 39;
+    rHandX = 19 + walkSwing * 0.55;
+    rHandY = shoulderY + 39;
   }
 
+  const armAnchorX = 12.5;
+  const armAnchorY = shoulderY + 11;
+  ctx.strokeStyle = inkColor;
+  ctx.lineWidth = lw * 0.9;
+  ctx.lineCap = "round";
   ctx.beginPath();
-  ctx.moveTo(-12, shoulderY + 4);
-  ctx.lineTo(lElbowX, lElbowY);
-  ctx.lineTo(lHandX, lHandY);
-  ctx.moveTo(12, shoulderY + 4);
-  ctx.lineTo(rElbowX, rElbowY);
-  ctx.lineTo(rHandX, rHandY);
+  ctx.moveTo(-armAnchorX, armAnchorY);
+  ctx.quadraticCurveTo(lElbowX, lElbowY, lHandX, lHandY);
+  ctx.moveTo(armAnchorX, armAnchorY);
+  ctx.quadraticCurveTo(rElbowX, rElbowY, rHandX, rHandY);
   ctx.stroke();
 
-  if (action === "pointing" || action === "writing_board") {
+  drawClassicShortHand(
+    ctx,
+    lHandX,
+    lHandY,
+    Math.atan2(lHandY - lElbowY, lHandX - lElbowX),
+    lGesture,
+    inkColor,
+    lw
+  );
+  drawClassicShortHand(
+    ctx,
+    rHandX,
+    rHandY,
+    Math.atan2(rHandY - rElbowY, rHandX - rElbowX),
+    rGesture,
+    inkColor,
+    lw
+  );
+
+  if (role === "javi" && (action === "pointing" || action === "writing_board")) {
     ctx.save();
-    ctx.strokeStyle = JAVI_PALETTE.green;
-    ctx.lineWidth = 3.2;
+    ctx.strokeStyle = inkColor;
+    ctx.lineWidth = 2.4;
+    ctx.lineCap = "round";
     ctx.beginPath();
-    ctx.moveTo(rHandX, rHandY);
-    ctx.lineTo(rHandX + 18, rHandY - 36);
+    ctx.moveTo(rHandX + 2, rHandY - 2);
+    ctx.lineTo(rHandX + 18, rHandY - 30);
     ctx.stroke();
+    ctx.fillStyle = JAVI_PALETTE.green;
+    ctx.beginPath();
+    ctx.arc(rHandX + 18, rHandY - 30, 3.2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  } else if (role === "maya" && action === "holding_tool") {
+    ctx.save();
+    ctx.translate(rHandX, rHandY);
+    ctx.fillStyle = "#FACC15";
+    ctx.strokeStyle = inkColor;
+    ctx.lineWidth = 2.0;
+    drawRoundedRect(ctx, -9, -15, 18, 26, 3);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = "#D1FAE5";
+    ctx.fillRect(-6, -12, 12, 7);
+    ctx.fillStyle = inkColor;
+    ctx.beginPath();
+    ctx.arc(0, 3, 4, 0, Math.PI * 2);
+    ctx.fill();
     ctx.restore();
   }
 
-  // Circular white head with black outline
-  const headY = shoulderY - 30;
-  const headR = 26;
-  ctx.save();
-  ctx.fillStyle = JAVI_PALETTE.surface;
-  ctx.strokeStyle = JAVI_PALETTE.ink;
-  ctx.lineWidth = lw;
+  // 5. Stick neck & crisp flat white circle head
+  ctx.strokeStyle = inkColor;
+  ctx.lineWidth = lw * 0.85;
   ctx.beginPath();
-  ctx.arc(0, headY, headR, 0, Math.PI * 2);
+  ctx.moveTo(0, shoulderY + 2);
+  ctx.lineTo(0, shoulderY - 8);
+  ctx.stroke();
+
+  const headY = shoulderY - 29;
+  const headR = 25.5;
+  ctx.save();
+  ctx.translate(0, headY);
+  ctx.rotate(headTilt);
+
+  ctx.fillStyle = "#FFFFFF";
+  ctx.strokeStyle = inkColor;
+  ctx.lineWidth = lw * 0.92;
+  ctx.beginPath();
+  ctx.arc(0, 0, headR, 0, Math.PI * 2);
   ctx.fill();
   ctx.stroke();
 
-  // Three short black hair strokes on crown
-  ctx.strokeStyle = JAVI_PALETTE.ink;
-  ctx.lineWidth = 3.6;
-  ctx.beginPath();
-  ctx.moveTo(-10, headY - 24);
-  ctx.quadraticCurveTo(-5, headY - 36, 3, headY - 31);
-  ctx.moveTo(-3, headY - 25);
-  ctx.quadraticCurveTo(3, headY - 38, 11, headY - 30);
-  ctx.moveTo(5, headY - 23);
-  ctx.quadraticCurveTo(12, headY - 34, 18, headY - 26);
-  ctx.stroke();
-
-  // Expressive eyes
-  const isBlinking = (localTime * 0.45) % 1 > 0.96;
-  ctx.fillStyle = JAVI_PALETTE.ink;
-  if (isBlinking) {
-    ctx.lineWidth = 2.6;
+  // Character-specific crisp 2D matte-ink hair
+  ctx.save();
+  ctx.fillStyle = inkColor;
+  ctx.strokeStyle = inkColor;
+  ctx.lineCap = "round";
+  ctx.lineJoin = "round";
+  if (role === "alex") {
     ctx.beginPath();
-    ctx.moveTo(-12, headY - 4);
-    ctx.lineTo(-5, headY - 4);
-    ctx.moveTo(5, headY - 4);
-    ctx.lineTo(12, headY - 4);
+    ctx.moveTo(-21, -7);
+    ctx.quadraticCurveTo(-18, -headR - 3, 2, -headR - 3);
+    ctx.quadraticCurveTo(20, -headR - 2, 21, -7);
+    ctx.quadraticCurveTo(8, -16, -21, -7);
+    ctx.closePath();
+    ctx.fill();
+  } else if (role === "maya") {
+    ctx.beginPath();
+    ctx.moveTo(19, -7);
+    ctx.quadraticCurveTo(34, -4, 31, 14);
+    ctx.quadraticCurveTo(26, 15, 24, 9);
+    ctx.quadraticCurveTo(25, 0, 17, -2);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.beginPath();
+    ctx.moveTo(-21, -6);
+    ctx.quadraticCurveTo(-17, -headR - 3, 2, -headR - 3);
+    ctx.quadraticCurveTo(19, -headR - 2, 21, -6);
+    ctx.quadraticCurveTo(5, -17, -21, -6);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.fillStyle = "#0F766E";
+    ctx.beginPath();
+    ctx.arc(20, -5, 3.2, 0, Math.PI * 2);
+    ctx.fill();
+  } else {
+    ctx.lineWidth = 3.2;
+    ctx.beginPath();
+    ctx.moveTo(-6, -headR + 1);
+    ctx.quadraticCurveTo(-1, -headR - 8, 7, -headR - 5);
+    ctx.moveTo(-1, -headR);
+    ctx.quadraticCurveTo(3, -headR - 11, 11, -headR - 7);
+    ctx.moveTo(5, -headR + 2);
+    ctx.quadraticCurveTo(9, -headR - 6, 15, -headR - 2);
     ctx.stroke();
-  } else {
-    ctx.beginPath();
-    ctx.arc(-8, headY - 4, 3.2, 0, Math.PI * 2);
-    ctx.arc(8, headY - 4, 3.2, 0, Math.PI * 2);
-    ctx.fill();
   }
+  ctx.restore();
 
-  // Eyebrows
-  ctx.lineWidth = 2.5;
-  ctx.beginPath();
-  if (emotion === "surprised" || emotion === "excited") {
-    ctx.moveTo(-13, headY - 14);
-    ctx.lineTo(-4, headY - 17);
-    ctx.moveTo(4, headY - 17);
-    ctx.lineTo(13, headY - 14);
-  } else if (emotion === "confused" || emotion === "focused") {
-    ctx.moveTo(-13, headY - 12);
-    ctx.lineTo(-4, headY - 10);
-    ctx.moveTo(4, headY - 14);
-    ctx.lineTo(13, headY - 12);
-  } else {
-    ctx.moveTo(-12, headY - 12);
-    ctx.lineTo(-5, headY - 12);
-    ctx.moveTo(5, headY - 12);
-    ctx.lineTo(12, headY - 12);
-  }
-  ctx.stroke();
+  // Classic solid stickman eyes
+  const isBlinking = (localTime * 0.44 + (role === "javi" ? 0 : 0.35)) % 1 > 0.962;
+  const partnerGaze = role === "javi" ? 1.1 : -1.1;
+  const gazeX =
+    action === "pointing"
+      ? 1.1
+      : action === "thinking"
+      ? -1.0
+      : !isSpeaking
+      ? partnerGaze
+      : Math.sin(localTime * 1.1) * 0.45;
+  const gazeY = action === "thinking" ? -0.9 : 0;
 
-  // Lip-synced mouth
-  ctx.lineWidth = 2.8;
-  const mouthOpen = Math.max(0, Math.min(9.0, speechLevel * 9.5));
-  ctx.beginPath();
-  if (mouthOpen > 0.55) {
-    const rx = 5.4 + mouthOpen * 0.36;
-    const ry = 1.7 + mouthOpen * 0.7;
-    ctx.ellipse(0, headY + 10, rx, ry, 0, 0, Math.PI * 2);
-    ctx.fillStyle = JAVI_PALETTE.ink;
-    ctx.fill();
-    if (mouthOpen > 2.8) {
+  for (const side of [-1, 1]) {
+    const ex = side * 7.8 + gazeX;
+    const ey = -5.5 + gazeY;
+
+    if (isBlinking) {
+      ctx.strokeStyle = inkColor;
+      ctx.lineWidth = 2.4;
       ctx.beginPath();
-      ctx.ellipse(0, headY + 10 + ry * 0.34, rx * 0.56, ry * 0.4, 0, 0, Math.PI * 2);
-      ctx.fillStyle = "#F87171";
+      ctx.moveTo(ex - 4, ey);
+      ctx.quadraticCurveTo(ex, ey + 2, ex + 4, ey);
+      ctx.stroke();
+    } else {
+      ctx.fillStyle = inkColor;
+      ctx.beginPath();
+      const rx = role === "alex" ? 2.8 : 3.2;
+      const ry = role === "alex" ? 3.2 : 4.4;
+      ctx.ellipse(ex, ey, rx, ry, 0, 0, Math.PI * 2);
       ctx.fill();
     }
-  } else if (emotion === "surprised") {
-    ctx.ellipse(0, headY + 11, 4.6, 4.6, 0, 0, Math.PI * 2);
+  }
+
+  if (role === "maya") {
+    ctx.strokeStyle = inkColor;
+    ctx.lineWidth = 2.0;
+    ctx.beginPath();
+    ctx.roundRect(-15.5, -11, 12.5, 11, 3);
+    ctx.roundRect(3, -11, 12.5, 11, 3);
     ctx.stroke();
-  } else if (emotion === "happy" || emotion === "excited") {
-    ctx.arc(0, headY + 6, 8.5, 0.2, Math.PI - 0.2);
-    ctx.stroke();
-  } else {
-    ctx.moveTo(-6, headY + 11);
-    ctx.lineTo(6, headY + 11);
+    ctx.beginPath();
+    ctx.moveTo(-3, -5.5);
+    ctx.lineTo(3, -5.5);
     ctx.stroke();
   }
 
+  // Simple expressive eyebrows
+  ctx.strokeStyle = inkColor;
+  ctx.lineWidth = 2.0;
+  ctx.lineCap = "round";
+  ctx.beginPath();
+  if (emotion === "surprised" || emotion === "excited") {
+    ctx.moveTo(-13, -13);
+    ctx.quadraticCurveTo(-8, -16, -3.5, -13);
+    ctx.moveTo(3.5, -13);
+    ctx.quadraticCurveTo(8, -16, 13, -13);
+  } else if (emotion === "confused" || emotion === "focused") {
+    ctx.moveTo(-12.5, -12);
+    ctx.quadraticCurveTo(-8, -11, -3.5, -10);
+    ctx.moveTo(3.5, -13);
+    ctx.quadraticCurveTo(8, -14.5, 12.5, -12);
+  } else {
+    ctx.moveTo(-12, -11.5);
+    ctx.quadraticCurveTo(-8, -13, -4, -11.5);
+    ctx.moveTo(4, -11.5);
+    ctx.quadraticCurveTo(8, -13, 12, -11.5);
+  }
+  ctx.stroke();
+
+  // Dynamic classic cartoon lip-synced mouth (only active speaker opens mouth)
+  const mouthOpen = isSpeaking ? Math.max(0, Math.min(9.0, speechLevel * 9.5)) : 0;
+  const mouthY = 8.5;
+  ctx.save();
+  ctx.strokeStyle = inkColor;
+  ctx.lineCap = "round";
+  if (mouthOpen > 0.55) {
+    const rx = 7.2 + mouthOpen * 0.35;
+    const ry = 2.0 + mouthOpen * 0.72;
+    ctx.fillStyle = inkColor;
+    ctx.lineWidth = 2.2;
+    ctx.beginPath();
+    ctx.ellipse(0, mouthY + 1, rx, ry, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = "#FFFFFF";
+    ctx.beginPath();
+    ctx.ellipse(0, mouthY + 1 - ry * 0.48, rx * 0.72, Math.max(1.2, ry * 0.32), 0, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (emotion === "surprised") {
+    ctx.fillStyle = inkColor;
+    ctx.beginPath();
+    ctx.ellipse(0, mouthY + 1, 4.2, 4.5, 0, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (role === "javi" || emotion === "happy" || emotion === "excited") {
+    ctx.fillStyle = "#FFFFFF";
+    ctx.lineWidth = 2.8;
+    ctx.beginPath();
+    ctx.moveTo(-12, mouthY - 2);
+    ctx.quadraticCurveTo(0, mouthY + 13, 12, mouthY - 2);
+    ctx.quadraticCurveTo(0, mouthY + 4.5, -12, mouthY - 2);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+  } else {
+    ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    ctx.moveTo(-6.5, mouthY + 1);
+    ctx.quadraticCurveTo(0, mouthY + 3.5, 6.5, mouthY + 1);
+    ctx.stroke();
+  }
   ctx.restore();
+
+  ctx.restore(); // end head
+
+  // Crisp speaker name label beneath feet + active speaker underline
+  ctx.fillStyle = isSpeaking ? JAVI_PALETTE.ink : JAVI_PALETTE.muted;
+  ctx.font = "700 11.5px monospace";
+  ctx.textAlign = "center";
+  ctx.fillText(label.toUpperCase(), 0, 91);
+  if (isSpeaking) {
+    ctx.strokeStyle = accentHex;
+    ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    ctx.moveTo(-18, 95);
+    ctx.lineTo(18, 95);
+    ctx.stroke();
+  }
+
   ctx.restore();
 }
 
@@ -1025,18 +1323,50 @@ export async function renderShortServerMp4(options: {
       height * 0.36
     );
 
-    // Consistent JAVI presenter (lower-mid)
-    const speechLevel = sampleSpeechLevel(currentScene, localTime);
-    drawJaviCharacter(
-      ctx,
-      width * 0.5,
-      height * 0.65,
-      width / 410,
-      currentScene.characterAction,
-      currentScene.characterEmotion,
-      localTime,
-      speechLevel
+    // Dual-Host 3D Stickmen: JAVI (left) + Companion Alex or Maya (right)
+    const companion = getCompanionForTopic(
+      options.job.videoNumber,
+      options.job.companionId
     );
+    const companionRole: "alex" | "maya" =
+      companion.id === "char-maya" ? "maya" : "alex";
+    const isCompanionSpeaking = currentScene.speaker === "companion";
+    const speechLevel = sampleSpeechLevel(currentScene, localTime);
+    const charScale = width / 475;
+
+    drawShortCharacter(ctx, {
+      role: "javi",
+      label: "Javi",
+      x: width * 0.31,
+      y: height * 0.655,
+      scale: charScale,
+      action: isCompanionSpeaking
+        ? currentScene.characterAction === "pointing"
+          ? "pointing"
+          : "thinking"
+        : currentScene.characterAction || "explaining",
+      emotion: currentScene.characterEmotion || "happy",
+      localTime,
+      speechLevel: isCompanionSpeaking ? 0 : speechLevel,
+      isSpeaking: !isCompanionSpeaking,
+    });
+
+    drawShortCharacter(ctx, {
+      role: companionRole,
+      label: companion.name,
+      x: width * 0.69,
+      y: height * 0.655,
+      scale: charScale,
+      action: isCompanionSpeaking
+        ? currentScene.companionAction || "explaining"
+        : currentScene.companionAction || "thinking",
+      emotion:
+        currentScene.companionEmotion ||
+        (isCompanionSpeaking ? "confused" : "focused"),
+      localTime,
+      speechLevel: isCompanionSpeaking ? speechLevel : 0,
+      isSpeaking: isCompanionSpeaking,
+    });
 
     ctx.restore();
 
@@ -1100,13 +1430,13 @@ export async function runShortsQualityChecks(options: {
   const { job, probe, mp4DiskPath } = options;
   const checks: ShortsQaCheck[] = [];
 
-  // 1. Duration ~30s (accept 22s..40s cleanly)
-  const durationOk = probe.durationSec >= 22 && probe.durationSec <= 40;
+  // 1. Duration 30-60s range (accept 25s..65s cleanly)
+  const durationOk = probe.durationSec >= 25 && probe.durationSec <= 65;
   checks.push({
     id: "duration",
-    label: "Duration close to 30 seconds",
+    label: "Duration within 30–60 second target",
     passed: durationOk,
-    detail: `Measured ${probe.durationSec.toFixed(1)}s (target ~30s)`,
+    detail: `Measured ${probe.durationSec.toFixed(1)}s (target ${job.targetDurationSec || 45}s, 30–60s range)`,
   });
 
   // 2. Vertical 9:16 & 1080x1920 resolution
@@ -1146,7 +1476,7 @@ export async function runShortsQualityChecks(options: {
   const audibleOk = audioStreamOk && allSpokenScenesVoiced && meanVolumeDb > -55;
   checks.push({
     id: "audio_sync",
-    label: "Audible & synchronized English narration",
+    label: "Audible & synchronized multi-voice English narration",
     passed: audibleOk,
     detail: audibleOk
       ? `${probe.audioCodec?.toUpperCase()} verified (${meanVolumeDb.toFixed(1)} dB mean)`
@@ -1188,13 +1518,17 @@ export async function runShortsQualityChecks(options: {
         : `${blackDetectCount} blank interval(s) detected`,
   });
 
-  // 6. JAVI character consistency
-  const charOk = job.scenes.length >= 4;
+  // 6. Dual-host JAVI + Companion consistency
+  const companion = getCompanionForTopic(job.videoNumber, job.companionId);
+  const hasCompanionVoice = job.scenes.some((s) => s.speaker === "companion");
+  const charOk = job.scenes.length >= 4 && hasCompanionVoice;
   checks.push({
     id: "character_consistency",
-    label: "JAVI character & warm-white line-art consistency",
+    label: `JAVI + ${companion.name} dual-host studio consistency`,
     passed: charOk,
-    detail: "Locked JAVI rig (circle head, 3 hair strokes, #22C55E green tie)",
+    detail: charOk
+      ? `Classic 2D stickman Javi (Puck) + ${companion.name} (${companion.voiceName}) side-by-side`
+      : `Missing companion speaking scenes for ${companion.name}`,
   });
 
   // 7. Visuals match narration & scene imagery density

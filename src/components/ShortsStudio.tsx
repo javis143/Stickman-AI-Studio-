@@ -29,7 +29,7 @@ import type {
   ShortsDashboardState,
   ShortsVideoJob,
 } from "../types/studio";
-import { downloadShortMp4WithVault, downloadVideoOrAsset, getDownloadUrl } from "../utils/download";
+import { downloadShortMp4WithVault, downloadVideoOrAsset } from "../utils/download";
 import {
   fetchAndCacheMp4InVault,
   listAllVaultVideos,
@@ -281,6 +281,7 @@ export function ShortsStudio() {
   const syncCompletedJobsToFirestore = useCallback(
     async (dashboardState: ShortsDashboardState, forceRetry = false) => {
       if (!user || !user.emailVerified) return;
+      if (typeof navigator !== "undefined" && navigator.onLine === false) return;
       if (!forceRetry && Date.now() < cloudOfflineUntilRef.current) return;
 
       let syncedAny = false;
@@ -315,6 +316,10 @@ export function ShortsStudio() {
   );
 
   const prevJobsMap = useRef<Map<number, string>>(new Map());
+  const autoDownloadedRef = useRef<Set<number>>(new Set());
+  const handleDownloadMp4Ref = useRef<
+    ((job: ShortsVideoJob, isAuto?: boolean) => Promise<void>) | null
+  >(null);
 
   const fetchState = useCallback(
     async (quiet = false) => {
@@ -324,9 +329,28 @@ export function ShortsStudio() {
         if (!res.ok) throw new Error("Failed to load JAVI Shorts schedule.");
         const json = (await res.json()) as ShortsDashboardState;
         const enriched = await enrichStateWithVault(json);
-        
-        // Update job status tracking
+
+        // Detect jobs that just finished producing -> auto-download MP4
+        const inProgressStatuses = new Set([
+          "queued",
+          "script_generated",
+          "scenes_generated",
+          "rendering",
+          "quality_check",
+        ]);
+        const newlyReadyJobs: ShortsVideoJob[] = [];
         for (const job of enriched.jobs) {
+          const prevStatus = prevJobsMap.current.get(job.videoNumber);
+          if (
+            prevStatus &&
+            inProgressStatuses.has(prevStatus) &&
+            job.status === "ready_to_download" &&
+            job.mp4Url &&
+            !autoDownloadedRef.current.has(job.videoNumber)
+          ) {
+            autoDownloadedRef.current.add(job.videoNumber);
+            newlyReadyJobs.push(job);
+          }
           prevJobsMap.current.set(job.videoNumber, job.status);
         }
 
@@ -342,6 +366,10 @@ export function ShortsStudio() {
           hydratedCloudUidRef.current === user.uid
         ) {
           void syncCompletedJobsToFirestore(enriched);
+        }
+
+        for (const readyJob of newlyReadyJobs) {
+          void handleDownloadMp4Ref.current?.(readyJob, true);
         }
       } catch (err) {
         if (!quiet) {
@@ -375,7 +403,11 @@ export function ShortsStudio() {
         let cloudShorts: unknown[] = [];
         let cloudSchedule: unknown = null;
 
-        if (user && user.emailVerified) {
+        if (
+          user &&
+          user.emailVerified &&
+          (typeof navigator === "undefined" || navigator.onLine !== false)
+        ) {
           try {
             const lib = await loadUserShortsLibrary(user.uid);
             cloudShorts = lib.shorts;
@@ -516,6 +548,7 @@ export function ShortsStudio() {
   const executeGenerateVideo = async (videoNumber: number, force = false) => {
     setError(null);
     setNotice(null);
+    autoDownloadedRef.current.delete(videoNumber);
     setSelectedVideoNum(videoNumber);
     setMutating(true);
     try {
@@ -571,6 +604,7 @@ export function ShortsStudio() {
   const handleRestoreMp4 = async (videoNumber: number) => {
     setError(null);
     setNotice(null);
+    autoDownloadedRef.current.delete(videoNumber);
     setSelectedVideoNum(videoNumber);
     setMutating(true);
     try {
@@ -694,7 +728,7 @@ export function ShortsStudio() {
     }
   };
 
-  const handleDownloadMp4 = async (job: ShortsVideoJob) => {
+  const handleDownloadMp4 = async (job: ShortsVideoJob, isAuto = false) => {
     if (!job.mp4Url && !job.vaultSaved) return;
     setError(null);
     setReadyDownload(null);
@@ -706,7 +740,7 @@ export function ShortsStudio() {
           ? cached.mp4Url
           : job.mp4Url;
 
-      await downloadShortMp4WithVault(
+      const result = await downloadShortMp4WithVault(
         job.videoNumber,
         instantUrl,
         job.outputFilename,
@@ -717,15 +751,17 @@ export function ShortsStudio() {
           fileSizeBytes: job.fileSizeBytes,
         }
       );
-      if (instantUrl) {
-        setReadyDownload({
-          filename: job.outputFilename,
-          blobUrl: instantUrl.startsWith("blob:") ? instantUrl : getDownloadUrl(instantUrl, job.outputFilename),
-          directUrl: instantUrl.startsWith("/storage/") ? getDownloadUrl(instantUrl, job.outputFilename) : null,
-        });
-      }
+
+      setReadyDownload({
+        filename: job.outputFilename,
+        blobUrl: result.readyBlobUrl,
+        directUrl: null,
+      });
+
       setNotice(
-        `Downloaded ${job.outputFilename} alone (single MP4 video file, no ZIP). Also saved in this browser's Video Vault.`
+        isAuto
+          ? `Video #${String(job.videoNumber).padStart(2, "0")} finished & automatic download started (${job.outputFilename}). If your browser blocked the popup, tap "Save MP4 Now" above.`
+          : `Downloaded ${job.outputFilename} alone (single MP4 video file, no ZIP). Also saved in this browser's Video Vault.`
       );
     } catch (err) {
       setError(
@@ -737,6 +773,7 @@ export function ShortsStudio() {
       setDownloadingKey(null);
     }
   };
+  handleDownloadMp4Ref.current = handleDownloadMp4;
 
   const handleDownloadZip = async () => {
     setError(null);
@@ -1275,17 +1312,6 @@ export function ShortsStudio() {
                 <Download className="w-3.5 h-3.5" aria-hidden="true" />
                 <span>Save MP4 Now</span>
               </a>
-              {readyDownload.directUrl && (
-                <a
-                  href={readyDownload.directUrl}
-                  download={readyDownload.filename}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md border border-[#bbf7d0] bg-white hover:bg-[#ecfdf5] text-[#15803d] font-semibold"
-                >
-                  Open Direct Link
-                </a>
-              )}
               <button
                 type="button"
                 onClick={() => setReadyDownload(null)}
@@ -1450,10 +1476,21 @@ export function ShortsStudio() {
 
                 <div className="text-xs text-[#6e737d] font-mono tabular-nums flex flex-wrap gap-x-2.5 gap-y-1">
                   <span>{job.outputFilename}</span>
-                  {job.durationSec && (
+                  <span aria-hidden="true">·</span>
+                  <span>
+                    Javi &amp;{" "}
+                    {job.companionName ||
+                      (job.videoNumber % 2 === 0 ? "Maya" : "Alex")}
+                  </span>
+                  {job.durationSec ? (
                     <>
                       <span aria-hidden="true">·</span>
                       <span>{job.durationSec.toFixed(1)}s</span>
+                    </>
+                  ) : (
+                    <>
+                      <span aria-hidden="true">·</span>
+                      <span>~{job.targetDurationSec || 45}s</span>
                     </>
                   )}
                   {job.width && job.height && (
@@ -1675,7 +1712,9 @@ export function ShortsStudio() {
                               {job.topic}
                             </div>
                             <div className="text-[11px] font-mono text-[#6e737d] truncate mt-0.5">
-                              {job.outputFilename}
+                              {job.outputFilename} · Javi &amp;{" "}
+                              {job.companionName ||
+                                (job.videoNumber % 2 === 0 ? "Maya" : "Alex")}
                             </div>
                           </td>
                           <td className="py-3 px-2 whitespace-nowrap align-top">
@@ -1690,7 +1729,7 @@ export function ShortsStudio() {
                               ? `${job.durationSec.toFixed(1)}s · ${formatBytes(
                                   job.fileSizeBytes
                                 )}`
-                              : "9:16 · ~30s"}
+                              : `9:16 · ~${job.targetDurationSec || 45}s`}
                           </td>
                           <td
                             className="py-2.5 pl-2 pr-4 text-right whitespace-nowrap align-top"
@@ -1796,7 +1835,10 @@ export function ShortsStudio() {
                             ? `${job.durationSec.toFixed(1)}s · ${formatBytes(
                                 job.fileSizeBytes
                               )}`
-                            : job.outputFilename}
+                            : `~${job.targetDurationSec || 45}s · Javi & ${
+                                job.companionName ||
+                                (job.videoNumber % 2 === 0 ? "Maya" : "Alex")
+                              }`}
                         </span>
 
                         <div

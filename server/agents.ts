@@ -2031,6 +2031,8 @@ export interface AuditProjectInput {
   topic: string;
   audience: string;
   visualStyle: string;
+  characterId?: string;
+  companionId?: string;
   ttsModel: string;
   voiceName: string;
   voiceDirection: string;
@@ -2040,6 +2042,8 @@ export interface AuditProjectInput {
     id: string;
     order: number;
     title: string;
+    speaker?: "primary" | "companion";
+    speakerName?: string;
     narration: string;
     durationSec: number;
     visualType: string;
@@ -2055,6 +2059,38 @@ export interface AuditProjectInput {
     audioDurationSec?: number;
     speechEnvelope?: number[];
   }>;
+}
+
+function resolveRepairCompanionVoice(
+  companionId?: string,
+  primaryVoice?: string
+): { voiceName: string; voiceDirection: string } {
+  if (companionId === "char-maya") {
+    return {
+      voiceName: "Kore",
+      voiceDirection:
+        "Warm, articulate, curious female science partner speaking natural international English at an upbeat conversational pace.",
+    };
+  }
+  if (companionId === "char-javi") {
+    return {
+      voiceName: "Puck",
+      voiceDirection:
+        "Friendly, confident male electronics educator speaking natural international English at a lively conversational pace.",
+    };
+  }
+  if (primaryVoice === "Fenrir") {
+    return {
+      voiceName: "Kore",
+      voiceDirection:
+        "Warm, articulate, curious female science partner speaking natural international English at an upbeat conversational pace.",
+    };
+  }
+  return {
+    voiceName: "Fenrir",
+    voiceDirection:
+      "Confident, crisp, inquisitive young adult male co-host speaking natural international English when asking questions and reacting.",
+  };
 }
 
 function isStorageFileValid(storageUrl: string | undefined, minBytes: number): boolean {
@@ -2281,6 +2317,18 @@ export async function runGeneralManagerVerifyAndRepair(
     if (check && !check.voiceOk && scene.narration.trim()) {
       markRestart(scene.id, "voice_actor");
       let repairedVoice = false;
+      const isCompanionScene = scene.speaker === "companion";
+      const companionVoice = resolveRepairCompanionVoice(
+        workingProject.companionId,
+        workingProject.voiceName
+      );
+      const targetVoiceName = isCompanionScene
+        ? companionVoice.voiceName
+        : workingProject.voiceName;
+      const targetVoiceDirection = isCompanionScene
+        ? companionVoice.voiceDirection
+        : workingProject.voiceDirection;
+
       for (let attempt = 1; attempt <= 2 && !repairedVoice; attempt++) {
         try {
           const voiceRes = await runVoiceAgent({
@@ -2289,8 +2337,8 @@ export async function runGeneralManagerVerifyAndRepair(
             model:
               attempt === 2 ? "gemini-3.8-flash-lite-tts" : workingProject.ttsModel,
             text: scene.narration,
-            voiceDirection: workingProject.voiceDirection,
-            voiceName: workingProject.voiceName,
+            voiceDirection: targetVoiceDirection,
+            voiceName: targetVoiceName,
           });
           if (isStorageFileValid(voiceRes.audioUrl, 1000)) {
             const syncedDur = Math.max(

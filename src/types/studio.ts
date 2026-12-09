@@ -147,6 +147,10 @@ export interface Scene {
   audioUrl?: string;
   audioDurationSec?: number;
   speechEnvelope?: number[];
+  speaker?: "primary" | "companion";
+  speakerName?: string;
+  companionAction?: CharacterAction;
+  companionEmotion?: CharacterEmotion;
 }
 
 export interface ResearchSource {
@@ -220,6 +224,7 @@ export interface Project {
   platform: TargetPlatform;
   visualStyle: VisualStyle;
   characterId: string;
+  companionId?: string;
   ttsModel: TtsModel;
   voiceName: VoiceName;
   voiceDirection: string;
@@ -376,6 +381,10 @@ export interface ShortsScenePlan {
   audioUrl?: string;
   audioDurationSec?: number;
   speechEnvelope?: number[];
+  speaker?: "javi" | "companion";
+  speakerName?: string;
+  companionAction?: string;
+  companionEmotion?: string;
 }
 
 export interface ShortsQaCheck {
@@ -393,6 +402,9 @@ export interface ShortsVideoJob {
   description: string;
   fileSlug: string;
   outputFilename: string;
+  companionId?: "char-alex" | "char-maya";
+  companionName?: "Alex" | "Maya";
+  targetDurationSec?: number;
   status: ShortsJobStatus;
   attempts: number;
   lastError: string | null;

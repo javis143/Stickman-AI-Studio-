@@ -28,6 +28,7 @@ import {
   DEFAULT_VOICE_DIRECTION,
   VISUAL_STYLE_META,
   getDimensionsForConfig,
+  resolveCompanionCharacter,
 } from "../data/defaults";
 import {
   computeEnvelopeFromAudioBuffer,
@@ -164,6 +165,10 @@ export function StudioWorkspace({
   );
   const [isRendering, setIsRendering] = useState(false);
   const [isDownloadingKey, setIsDownloadingKey] = useState<string | null>(null);
+  const [readyDownload, setReadyDownload] = useState<{
+    filename: string;
+    blobUrl: string;
+  } | null>(null);
   const [studioError, setStudioError] = useState<string | null>(null);
   const renderAbortRef = useRef<AbortController | null>(null);
   const fileUploadInputRef = useRef<HTMLInputElement | null>(null);
@@ -173,6 +178,11 @@ export function StudioWorkspace({
 
   const activeChar =
     characters.find((c) => c.id === project.characterId) || characters[0];
+  const companionChar = resolveCompanionCharacter(
+    characters,
+    activeChar?.id || project.characterId,
+    project.companionId
+  );
 
   const timeline = buildSceneTimeline(project.scenes);
   const totalDuration = getTotalProjectDuration(project.scenes);
@@ -350,9 +360,10 @@ export function StudioWorkspace({
       activeChar,
       currentTime,
       canvas.width,
-      canvas.height
+      canvas.height,
+      companionChar
     );
-  }, [project, activeChar, currentTime, imageLoadTick]);
+  }, [project, activeChar, companionChar, currentTime, imageLoadTick]);
 
   // Real-time 60fps animation loop synced to the hardware Web Audio clock
   useEffect(() => {
@@ -633,18 +644,34 @@ export function StudioWorkspace({
     scene: Scene,
     onWaitStatus?: (msg: string) => void
   ): Promise<Scene> => {
+    const curProj = projectRef.current;
+    const primaryHost =
+      characters.find((c) => c.id === curProj.characterId) || characters[0];
+    const compHost = resolveCompanionCharacter(
+      characters,
+      primaryHost?.id || curProj.characterId,
+      curProj.companionId
+    );
+    const isCompanion = scene.speaker === "companion";
+    const sceneVoiceName = isCompanion
+      ? compHost.voiceName
+      : curProj.voiceName;
+    const sceneVoiceDirection = isCompanion
+      ? compHost.voiceDirection
+      : curProj.voiceDirection;
+
     const maxRateRetries = 3;
     for (let attempt = 1; attempt <= maxRateRetries; attempt++) {
       const res = await fetch("/api/tts/generate", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          projectId: projectRef.current.id,
+          projectId: curProj.id,
           sceneId: scene.id,
-          model: projectRef.current.ttsModel,
+          model: curProj.ttsModel,
           text: scene.narration,
-          voiceDirection: projectRef.current.voiceDirection,
-          voiceName: projectRef.current.voiceName,
+          voiceDirection: sceneVoiceDirection,
+          voiceName: sceneVoiceName,
         }),
       });
 
@@ -1149,9 +1176,13 @@ export function StudioWorkspace({
   const handleDownloadAsset = useCallback(
     async (url: string, filename: string, key: string) => {
       setStudioError(null);
+      setReadyDownload(null);
       setIsDownloadingKey(key);
       try {
-        await downloadVideoOrAsset(url, filename);
+        const blobUrl = await downloadVideoOrAsset(url, filename);
+        if (filename.toLowerCase().endsWith(".mp4")) {
+          setReadyDownload({ filename, blobUrl });
+        }
       } catch (err) {
         setStudioError(
           err instanceof Error ? err.message : "Failed to download file."
@@ -1167,6 +1198,7 @@ export function StudioWorkspace({
     async (autoDownload = false) => {
       if (isRendering) return;
       setStudioError(null);
+      setReadyDownload(null);
       setIsRendering(true);
       setInspectorTab("render");
 
@@ -1189,6 +1221,7 @@ export function StudioWorkspace({
         const output = await runRealMp4Render({
           project: readyProject,
           character: activeChar,
+          companionCharacter: companionChar,
           onProgress: setRenderProgress,
           signal: controller.signal,
         });
@@ -1199,10 +1232,9 @@ export function StudioWorkspace({
         renderAbortRef.current = null;
 
         if (autoDownload && output.mp4Url) {
-          await downloadVideoOrAsset(
-            output.mp4Url,
-            toSafeFilename(readyProject.name, "mp4")
-          );
+          const filename = toSafeFilename(readyProject.name, "mp4");
+          const blobUrl = await downloadVideoOrAsset(output.mp4Url, filename);
+          setReadyDownload({ filename, blobUrl });
         }
       } catch (err) {
         setStudioError(
@@ -1217,6 +1249,7 @@ export function StudioWorkspace({
     [
       isRendering,
       activeChar,
+      companionChar,
       ensureAllScenesVoiced,
       updateProjectWithSyncedCaptions,
     ]
@@ -1240,7 +1273,7 @@ export function StudioWorkspace({
     if (!autoTriggerProduction) return;
     onConsumeAutoTrigger?.();
     (async () => {
-      await handleRenderMp4(false);
+      await handleRenderMp4(true);
     })();
   }, [autoTriggerProduction, onConsumeAutoTrigger, handleRenderMp4]);
 
@@ -1403,16 +1436,53 @@ export function StudioWorkspace({
       {studioError && (
         <div
           role="alert"
-          className="px-4 py-3 bg-red-50 border border-red-200 rounded-xl text-sm text-red-800 flex items-center justify-between gap-4"
+          className="px-4 py-3 bg-red-50 border border-red-200 rounded-xl text-sm text-red-800 flex flex-wrap items-center justify-between gap-4"
         >
           <span>{studioError}</span>
-          <button
-            type="button"
-            onClick={() => setStudioError(null)}
-            className="text-xs font-semibold underline cursor-pointer"
-          >
-            Dismiss
-          </button>
+          <div className="flex items-center gap-3">
+            {studioError.includes("cookie check") && (
+              <a
+                href={window.location.href}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="px-3 py-1.5 rounded-lg bg-[#15803d] hover:bg-[#166534] text-white text-xs font-semibold"
+              >
+                Open App in New Tab
+              </a>
+            )}
+            <button
+              type="button"
+              onClick={() => setStudioError(null)}
+              className="text-xs font-semibold underline cursor-pointer"
+            >
+              Dismiss
+            </button>
+          </div>
+        </div>
+      )}
+
+      {readyDownload && (
+        <div className="px-4 py-3 bg-emerald-50 border border-emerald-200 rounded-xl text-xs flex flex-wrap items-center justify-between gap-3">
+          <span className="font-medium text-emerald-900 truncate">
+            MP4 ready: <span className="font-mono">{readyDownload.filename}</span> — if automatic download was blocked, tap Save MP4 Now.
+          </span>
+          <div className="flex items-center gap-2 shrink-0">
+            <a
+              href={readyDownload.blobUrl}
+              download={readyDownload.filename}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#15803d] hover:bg-[#166534] text-white font-semibold"
+            >
+              <Download className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Save MP4 Now</span>
+            </a>
+            <button
+              type="button"
+              onClick={() => setReadyDownload(null)}
+              className="text-emerald-800 hover:underline px-1 cursor-pointer bg-transparent border-0"
+            >
+              Dismiss
+            </button>
+          </div>
         </div>
       )}
 
@@ -1425,7 +1495,7 @@ export function StudioWorkspace({
               <div className="text-xs font-medium text-slate-500">
                 Real-Time Code Engine Preview ·{" "}
                 <span className="font-mono text-slate-700">
-                  {activeChar?.name || "Javi"}
+                  {activeChar?.name || "Javi"} &amp; {companionChar.name}
                 </span>
               </div>
               <button
@@ -1574,7 +1644,12 @@ export function StudioWorkspace({
                       }`}
                     >
                       <div className="flex items-center justify-between gap-1 text-[11px] font-mono tabular-nums text-slate-500">
-                        <span>S{item.scene.order}</span>
+                        <span>
+                          S{item.scene.order} ·{" "}
+                          {item.scene.speaker === "companion"
+                            ? companionChar.name
+                            : activeChar?.name || "Javi"}
+                        </span>
                         <span>{item.durationSec.toFixed(1)}s</span>
                       </div>
                       <div className="text-xs font-semibold text-slate-900 truncate mt-0.5">
@@ -1926,9 +2001,47 @@ export function StudioWorkspace({
                     />
                   </div>
 
+                  <div className="col-span-2">
+                    <label className="block text-xs font-semibold text-slate-600 mb-1">
+                      Speaker (Unique Voice &amp; Lip-Sync)
+                    </label>
+                    <select
+                      value={
+                        selectedScene.speaker === "companion"
+                          ? "companion"
+                          : "primary"
+                      }
+                      onChange={(e) => {
+                        const nextSpeaker =
+                          e.target.value === "companion"
+                            ? "companion"
+                            : "primary";
+                        const nextName =
+                          nextSpeaker === "companion"
+                            ? companionChar.name
+                            : activeChar?.name || "Javi";
+                        handleUpdateScene(selectedScene.id, {
+                          speaker: nextSpeaker,
+                          speakerName: nextName,
+                          audioUrl: undefined,
+                          audioDurationSec: undefined,
+                          speechEnvelope: undefined,
+                        });
+                      }}
+                      className="w-full px-2.5 py-1.5 text-xs border border-slate-200 rounded-lg"
+                    >
+                      <option value="primary">
+                        {activeChar?.name || "Javi"} ({project.voiceName} · Primary Host)
+                      </option>
+                      <option value="companion">
+                        {companionChar.name} ({companionChar.voiceName} · Companion Co-Host)
+                      </option>
+                    </select>
+                  </div>
+
                   <div>
                     <label className="block text-xs font-semibold text-slate-600 mb-1">
-                      Stickman Action
+                      {activeChar?.name || "Javi"} Action
                     </label>
                     <select
                       value={selectedScene.characterAction}
@@ -1954,13 +2067,61 @@ export function StudioWorkspace({
 
                   <div>
                     <label className="block text-xs font-semibold text-slate-600 mb-1">
-                      Emotion
+                      {activeChar?.name || "Javi"} Emotion
                     </label>
                     <select
                       value={selectedScene.characterEmotion}
                       onChange={(e) =>
                         handleUpdateScene(selectedScene.id, {
                           characterEmotion: e.target.value as CharacterEmotion,
+                        })
+                      }
+                      className="w-full px-2.5 py-1.5 text-xs border border-slate-200 rounded-lg"
+                    >
+                      <option value="neutral">Neutral</option>
+                      <option value="happy">Happy</option>
+                      <option value="focused">Focused</option>
+                      <option value="confused">Confused</option>
+                      <option value="surprised">Surprised</option>
+                      <option value="excited">Excited</option>
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-600 mb-1">
+                      {companionChar.name} Action
+                    </label>
+                    <select
+                      value={selectedScene.companionAction || "thinking"}
+                      onChange={(e) =>
+                        handleUpdateScene(selectedScene.id, {
+                          companionAction: e.target.value as CharacterAction,
+                        })
+                      }
+                      className="w-full px-2.5 py-1.5 text-xs border border-slate-200 rounded-lg"
+                    >
+                      <option value="idle">Idle</option>
+                      <option value="walking">Walking</option>
+                      <option value="pointing">Pointing</option>
+                      <option value="explaining">Explaining</option>
+                      <option value="thinking">Thinking</option>
+                      <option value="shocked">Shocked</option>
+                      <option value="holding_tool">Holding Tool</option>
+                      <option value="writing_board">Writing on Board</option>
+                      <option value="celebrating">Celebrating</option>
+                      <option value="waving">Waving</option>
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-600 mb-1">
+                      {companionChar.name} Emotion
+                    </label>
+                    <select
+                      value={selectedScene.companionEmotion || "focused"}
+                      onChange={(e) =>
+                        handleUpdateScene(selectedScene.id, {
+                          companionEmotion: e.target.value as CharacterEmotion,
                         })
                       }
                       className="w-full px-2.5 py-1.5 text-xs border border-slate-200 rounded-lg"
@@ -2253,16 +2414,20 @@ export function StudioWorkspace({
                 <div className="grid grid-cols-2 gap-3">
                   <div>
                     <label className="block text-xs font-semibold text-slate-600 mb-1">
-                      Character &amp; Style
+                      Primary Host
                     </label>
                     <select
                       value={project.characterId}
                       onChange={(e) => {
-                        const c = characters.find(
-                          (ch) => ch.id === e.target.value
-                        );
+                        const nextId = e.target.value;
+                        const c = characters.find((ch) => ch.id === nextId);
+                        const nextComp =
+                          project.companionId === nextId
+                            ? resolveCompanionCharacter(characters, nextId).id
+                            : project.companionId || companionChar.id;
                         updateProjectWithSyncedCaptions({
-                          characterId: e.target.value,
+                          characterId: nextId,
+                          companionId: nextComp,
                           voiceName: c?.voiceName || project.voiceName,
                           voiceDirection:
                             c?.voiceDirection || project.voiceDirection,
@@ -2275,6 +2440,29 @@ export function StudioWorkspace({
                           {c.name} ({c.role})
                         </option>
                       ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-600 mb-1">
+                      Companion Co-Host
+                    </label>
+                    <select
+                      value={companionChar.id}
+                      onChange={(e) =>
+                        updateProjectWithSyncedCaptions({
+                          companionId: e.target.value,
+                        })
+                      }
+                      className="w-full px-2.5 py-1.5 text-xs border border-slate-200 rounded-lg"
+                    >
+                      {characters
+                        .filter((c) => c.id !== project.characterId)
+                        .map((c) => (
+                          <option key={c.id} value={c.id}>
+                            {c.name} ({c.voiceName} · {c.role})
+                          </option>
+                        ))}
                     </select>
                   </div>
 

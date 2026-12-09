@@ -13,7 +13,6 @@ import {
 } from "lucide-react";
 import { useState } from "react";
 import type { ShortsScheduleConfig, ShortsVideoJob } from "../types/studio";
-import { getDownloadUrl } from "../utils/download";
 import { ShortsPreviewPlayer } from "./ShortsPreviewPlayer";
 import {
   ShortsStatusIndicator,
@@ -63,6 +62,14 @@ export function ShortsDetailPanel({
   const slotTime = job.slotOfDay === 1 ? schedule.slot1Time : schedule.slot2Time;
   const qaPassCount = job.qaChecks.filter((q) => q.passed).length;
 
+  const companionName =
+    job.companionName || (job.videoNumber % 2 === 0 ? "Maya" : "Alex");
+  const companionVoice =
+    job.companionId === "char-maya" || companionName === "Maya"
+      ? "Kore"
+      : "Fenrir";
+  const targetDuration = job.targetDurationSec || 45;
+
   return (
     <div className="flex flex-col h-full">
       {/* Header */}
@@ -76,6 +83,12 @@ export function ShortsDetailPanel({
             <span>
               Day {job.day} Slot {job.slotOfDay} ({slotTime})
             </span>
+            <span aria-hidden="true">·</span>
+            <span className="text-[#121316]">
+              Javi (Puck) + {companionName} ({companionVoice})
+            </span>
+            <span aria-hidden="true">·</span>
+            <span>{targetDuration}s target</span>
           </div>
           <h2 className="text-base sm:text-lg font-display font-bold text-[#121316] leading-snug">
             {job.topic}
@@ -221,12 +234,10 @@ export function ShortsDetailPanel({
                       {job.outputFilename}
                     </span>
                     <span aria-hidden="true">·</span>
-                    {job.mp4Url.startsWith("/storage/") ? (
+                    {job.mp4Url.startsWith("blob:") ? (
                       <a
-                        href={getDownloadUrl(job.mp4Url, job.outputFilename)}
+                        href={job.mp4Url}
                         download={job.outputFilename}
-                        target="_blank"
-                        rel="noopener noreferrer"
                         className="font-medium text-[#15803d] hover:underline"
                       >
                         Save .mp4 file
@@ -440,28 +451,48 @@ export function ShortsDetailPanel({
                   </span>
                 </div>
               ) : (
-                job.scenes.map((sc) => (
-                  <div key={sc.id} className="p-3.5 text-xs space-y-1.5">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="font-semibold text-[#121316]">
-                        Scene {sc.order} · {sc.title}
-                      </span>
-                      <span className="font-mono tabular-nums text-[#6e737d] shrink-0">
-                        {sc.startSec.toFixed(1)}s–{sc.endSec.toFixed(1)}s
-                      </span>
+                job.scenes.map((sc) => {
+                  const scSpeaker =
+                    sc.speakerName ||
+                    (sc.speaker === "companion" ? companionName : "Javi");
+                  return (
+                    <div key={sc.id} className="p-3.5 text-xs space-y-1.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-semibold text-[#121316]">
+                          Scene {sc.order} · {sc.title} ·{" "}
+                          <span className="text-[#15803d]">{scSpeaker}</span>
+                        </span>
+                        <span className="font-mono tabular-nums text-[#6e737d] shrink-0">
+                          {sc.startSec.toFixed(1)}s–{sc.endSec.toFixed(1)}s
+                        </span>
+                      </div>
+                      <p className="text-[#121316] leading-relaxed">
+                        <span className="font-semibold text-[#4a4e57]">
+                          {scSpeaker}:
+                        </span>{" "}
+                        &ldquo;{sc.narration}&rdquo;
+                      </p>
+                      <div className="text-[11px] text-[#6e737d] flex flex-wrap gap-x-2 gap-y-0.5">
+                        <span>Visual: {sc.visualType.replace(/_/g, " ")}</span>
+                        <span aria-hidden="true">·</span>
+                        <span>
+                          Javi: {sc.characterAction.replace(/_/g, " ")}
+                        </span>
+                        {sc.companionAction && (
+                          <>
+                            <span aria-hidden="true">·</span>
+                            <span>
+                              {companionName}:{" "}
+                              {sc.companionAction.replace(/_/g, " ")}
+                            </span>
+                          </>
+                        )}
+                        <span aria-hidden="true">·</span>
+                        <span>Headline: {sc.headline}</span>
+                      </div>
                     </div>
-                    <p className="text-[#121316] leading-relaxed">
-                      &ldquo;{sc.narration}&rdquo;
-                    </p>
-                    <div className="text-[11px] text-[#6e737d] flex flex-wrap gap-x-2 gap-y-0.5">
-                      <span>Visual: {sc.visualType.replace(/_/g, " ")}</span>
-                      <span aria-hidden="true">·</span>
-                      <span>Action: {sc.characterAction.replace(/_/g, " ")}</span>
-                      <span aria-hidden="true">·</span>
-                      <span>Headline: {sc.headline}</span>
-                    </div>
-                  </div>
-                ))
+                  );
+                })
               )}
             </div>
           )}

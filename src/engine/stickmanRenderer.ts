@@ -1,4 +1,8 @@
-import { VISUAL_STYLE_META } from "../data/defaults";
+import {
+  DEFAULT_CHARACTERS,
+  VISUAL_STYLE_META,
+  resolveCompanionCharacter,
+} from "../data/defaults";
 import type {
   CaptionCue,
   CaptionStyle,
@@ -148,6 +152,122 @@ function sampleSpeechLevel(scene: Scene, localTime: number): number {
   return burst * 0.65;
 }
 
+function drawClassicStickHand(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  angleRad: number,
+  gesture: "point" | "open" | "fist" | "relaxed",
+  inkColor: string,
+  lw: number
+) {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(angleRad);
+  ctx.strokeStyle = inkColor;
+  ctx.fillStyle = inkColor;
+  ctx.lineCap = "round";
+  ctx.lineJoin = "round";
+
+  if (gesture === "point") {
+    ctx.beginPath();
+    ctx.arc(0, 0, 3.6, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.lineWidth = Math.max(2.6, lw * 0.72);
+    ctx.beginPath();
+    ctx.moveTo(1.5, -0.5);
+    ctx.lineTo(10.5, -0.5);
+    ctx.stroke();
+  } else if (gesture === "fist") {
+    ctx.beginPath();
+    ctx.arc(0, 0, 4.3, 0, Math.PI * 2);
+    ctx.fill();
+  } else {
+    // Classic curved C-shaped hand loop matching Javi's original stickman hand
+    ctx.lineWidth = Math.max(3.0, lw * 0.85);
+    ctx.beginPath();
+    ctx.arc(1.5, 0, 5.2, -Math.PI * 0.78, Math.PI * 0.68);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+function drawClassicHair(
+  ctx: CanvasRenderingContext2D,
+  char: StickmanCharacter,
+  headR: number,
+  inkColor: string
+) {
+  ctx.save();
+  ctx.fillStyle = inkColor;
+  ctx.strokeStyle = inkColor;
+  ctx.lineCap = "round";
+  ctx.lineJoin = "round";
+
+  if (char.id === "char-javi") {
+    // Iconic 3 sleek curved black tufts matching original Javi stickman
+    ctx.lineWidth = 3.2;
+    ctx.beginPath();
+    ctx.moveTo(-6, -headR + 1);
+    ctx.quadraticCurveTo(-1, -headR - 8, 7, -headR - 5);
+    ctx.moveTo(-1, -headR);
+    ctx.quadraticCurveTo(3, -headR - 11, 11, -headR - 7);
+    ctx.moveTo(5, -headR + 2);
+    ctx.quadraticCurveTo(9, -headR - 6, 15, -headR - 2);
+    ctx.stroke();
+  } else if (char.hair === "spiky") {
+    ctx.beginPath();
+    ctx.moveTo(-14, -headR + 5);
+    ctx.lineTo(-9, -headR - 9);
+    ctx.lineTo(-2, -headR + 1);
+    ctx.lineTo(4, -headR - 11);
+    ctx.lineTo(10, -headR + 1);
+    ctx.lineTo(15, -headR - 7);
+    ctx.lineTo(17, -headR + 6);
+    ctx.quadraticCurveTo(0, -headR + 2, -14, -headR + 5);
+    ctx.closePath();
+    ctx.fill();
+  } else if (char.hair === "neat") {
+    ctx.beginPath();
+    ctx.moveTo(-21, -7);
+    ctx.quadraticCurveTo(-18, -headR - 3, 2, -headR - 3);
+    ctx.quadraticCurveTo(20, -headR - 2, 21, -7);
+    ctx.quadraticCurveTo(8, -16, -21, -7);
+    ctx.closePath();
+    ctx.fill();
+  } else if (char.hair === "ponytail") {
+    ctx.beginPath();
+    ctx.moveTo(-19, -7);
+    ctx.quadraticCurveTo(-34, -4, -31, 14);
+    ctx.quadraticCurveTo(-26, 15, -24, 9);
+    ctx.quadraticCurveTo(-25, 0, -17, -2);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.beginPath();
+    ctx.moveTo(-21, -6);
+    ctx.quadraticCurveTo(-17, -headR - 3, 2, -headR - 3);
+    ctx.quadraticCurveTo(19, -headR - 2, 21, -6);
+    ctx.quadraticCurveTo(5, -17, -21, -6);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.fillStyle = char.accentColor || "#0F766E";
+    ctx.beginPath();
+    ctx.arc(-20, -5, 3.2, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (char.hair === "curly") {
+    for (let a = -16; a <= 16; a += 8) {
+      const cy = -headR + 2 + Math.abs(a) * 0.2;
+      ctx.beginPath();
+      ctx.arc(a, cy, 6.2, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  ctx.restore();
+}
+
 function drawStickman(
   ctx: CanvasRenderingContext2D,
   char: StickmanCharacter,
@@ -158,357 +278,497 @@ function drawStickman(
   emotion: CharacterEmotion,
   localTime: number,
   speechLevel: number,
-  isPortrait: boolean
+  isPortrait: boolean,
+  isSpeaking = true
 ) {
   ctx.save();
   ctx.translate(x, y);
   ctx.scale(scale, scale);
 
-  const lw = char.lineWidth || 4.5;
-  ctx.strokeStyle = char.strokeColor || "#0F172A";
-  ctx.fillStyle = char.strokeColor || "#0F172A";
+  const inkColor = char.strokeColor || "#0F172A";
+  const accentColor = char.accentColor || "#22C55E";
+  const lw = Math.max(3.6, char.lineWidth || 4.5);
+  const isJavi = char.id === "char-javi";
+
+  const breathe = Math.sin(localTime * 2.3) * 1.3;
+  const bob =
+    action === "walking"
+      ? Math.abs(Math.sin(localTime * 8)) * -7.5
+      : action === "celebrating"
+      ? Math.abs(Math.sin(localTime * 6)) * -10
+      : action === "shocked"
+      ? Math.sin(localTime * 26) * 2.5
+      : breathe;
+
+  const walkSwing = action === "walking" ? Math.sin(localTime * 8) * 22 : 0;
+  const gestureWave = Math.sin(localTime * 5.2);
+  const headTilt =
+    action === "thinking"
+      ? -0.06
+      : speechLevel > 0.15
+      ? Math.sin(localTime * 4.5) * 0.032
+      : Math.sin(localTime * 1.7) * 0.015;
+
+  // 1. Simple clean floor shadow
+  ctx.fillStyle = "rgba(15, 23, 42, 0.08)";
+  ctx.beginPath();
+  ctx.ellipse(0, 75, 28, 5.5, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // 2. Classic Clean Stick Legs & Simple Rounded Oval Feet
+  const hipY = 14 + bob;
+  const leftFootX = action === "walking" ? -12 + walkSwing : -11.5;
+  const rightFootX = action === "walking" ? 12 - walkSwing : 11.5;
+  const leftFootLift = action === "walking" ? Math.max(0, Math.sin(localTime * 8)) * 6 : 0;
+  const rightFootLift = action === "walking" ? Math.max(0, -Math.sin(localTime * 8)) * 6 : 0;
+  const leftKneeX = leftFootX * 0.65 - 1;
+  const rightKneeX = rightFootX * 0.65 + 1;
+
+  ctx.strokeStyle = inkColor;
   ctx.lineWidth = lw;
   ctx.lineCap = "round";
   ctx.lineJoin = "round";
 
-  const bob =
-    action === "walking"
-      ? Math.abs(Math.sin(localTime * 8)) * -8
-      : action === "celebrating"
-      ? Math.abs(Math.sin(localTime * 6)) * -12
-      : action === "shocked"
-      ? Math.sin(localTime * 28) * 3
-      : Math.sin(localTime * 2.4) * 2.5;
-
-  const walkSwing = action === "walking" ? Math.sin(localTime * 8) * 26 : 0;
-  const gestureWave = Math.sin(localTime * 5.2);
-
-  // Legs
-  const hipY = 12 + bob;
-  const leftFootX = action === "walking" ? -18 + walkSwing : -20;
-  const rightFootX = action === "walking" ? 18 - walkSwing : 20;
-  const leftKneeX = (0 + leftFootX) * 0.5 - 3;
-  const rightKneeX = (0 + rightFootX) * 0.5 + 3;
-
   ctx.beginPath();
-  ctx.moveTo(-4, hipY);
-  ctx.lineTo(leftKneeX, hipY + 32);
-  ctx.lineTo(leftFootX, 74);
-  ctx.moveTo(4, hipY);
-  ctx.lineTo(rightKneeX, hipY + 32);
-  ctx.lineTo(rightFootX, 74);
+  ctx.moveTo(-6.5, hipY - 2);
+  ctx.lineTo(leftKneeX, hipY + 28);
+  ctx.lineTo(leftFootX, 68 - leftFootLift);
+  ctx.moveTo(6.5, hipY - 2);
+  ctx.lineTo(rightKneeX, hipY + 28);
+  ctx.lineTo(rightFootX, 68 - rightFootLift);
   ctx.stroke();
 
-  // Torso
-  const shoulderY = -44 + bob;
+  ctx.fillStyle = inkColor;
   ctx.beginPath();
-  ctx.moveTo(0, shoulderY);
-  ctx.lineTo(0, hipY);
-  ctx.stroke();
+  ctx.ellipse(leftFootX - 6, 70 - leftFootLift, 9.5, 3.8, 0, 0, Math.PI * 2);
+  ctx.ellipse(rightFootX + 6, 70 - rightFootLift, 9.5, 3.8, 0, 0, Math.PI * 2);
+  ctx.fill();
 
-  // Clothing layer
-  if (char.clothing !== "none") {
-    ctx.save();
-    ctx.fillStyle = char.clothingColor || "#334155";
-    ctx.strokeStyle = char.strokeColor || "#0F172A";
-    ctx.lineWidth = Math.max(2, lw * 0.7);
+  // 3. Sleek Classic 2D Stickman Torso (smooth tapered curved silhouette, never square/boxy)
+  const shoulderY = -36 + bob;
+  const shirtColor = char.clothingColor || "#FFFFFF";
+  const armAnchorX = char.clothing === "none" ? 0 : 12.5;
+  const armAnchorY = char.clothing === "none" ? shoulderY + 7 : shoulderY + 11;
+
+  if (char.clothing === "none") {
+    ctx.strokeStyle = inkColor;
+    ctx.lineWidth = lw;
     ctx.beginPath();
-    if (char.clothing === "lab_coat") {
-      ctx.moveTo(-16, shoulderY + 2);
-      ctx.lineTo(16, shoulderY + 2);
-      ctx.lineTo(22, hipY + 18);
-      ctx.lineTo(-22, hipY + 18);
+    ctx.moveTo(0, shoulderY);
+    ctx.lineTo(0, hipY);
+    ctx.stroke();
+  } else {
+    ctx.save();
+    const isLabCoat = char.clothing === "lab_coat";
+    const isHoodie = char.clothing === "hoodie";
+    const isTshirt = char.clothing === "tshirt";
+    const baseFill = isLabCoat ? "#FFFFFF" : shirtColor;
+    const hemY = isLabCoat ? hipY + 6 : hipY;
+
+    // Smooth curved bell-like stickman shirt outline (no boxy corners or sleeves)
+    ctx.fillStyle = baseFill;
+    ctx.strokeStyle = inkColor;
+    ctx.lineWidth = lw * 0.92;
+    ctx.lineJoin = "round";
+
+    ctx.beginPath();
+    ctx.moveTo(-10, shoulderY + 2);
+    ctx.quadraticCurveTo(0, shoulderY - 1, 10, shoulderY + 2);
+    ctx.quadraticCurveTo(16.5, shoulderY + 24, 15.5, hemY - 2);
+    ctx.quadraticCurveTo(0, hemY + 4, -15.5, hemY - 2);
+    ctx.quadraticCurveTo(-16.5, shoulderY + 24, -10, shoulderY + 2);
+    ctx.closePath();
+    ctx.fill();
+
+    // Subtle 2D flat cel highlight on white shirts matching original Javi illustration
+    if (baseFill.toUpperCase() === "#FFFFFF") {
+      ctx.save();
+      ctx.clip();
+      ctx.fillStyle = "rgba(148, 163, 184, 0.24)";
+      ctx.beginPath();
+      ctx.moveTo(6, shoulderY);
+      ctx.quadraticCurveTo(17, shoulderY + 24, 16, hemY + 4);
+      ctx.lineTo(-16, hemY + 4);
+      ctx.lineTo(-16, hemY - 6);
+      ctx.quadraticCurveTo(6, hemY - 5, 6, shoulderY);
       ctx.closePath();
-      ctx.fillStyle = "#FFFFFF";
+      ctx.fill();
+      ctx.restore();
+    }
+
+    ctx.stroke();
+
+    if (isHoodie) {
+      // Minimalist hoodie collar curve & drawstrings
+      ctx.strokeStyle = accentColor;
+      ctx.lineWidth = 2.0;
+      ctx.beginPath();
+      ctx.moveTo(-4, shoulderY + 5);
+      ctx.lineTo(-4.5, shoulderY + 19);
+      ctx.moveTo(4, shoulderY + 5);
+      ctx.lineTo(4.5, shoulderY + 19);
+      ctx.stroke();
+    } else if (isTshirt) {
+      ctx.strokeStyle = inkColor;
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      ctx.arc(0, shoulderY + 2, 6.5, 0.2, Math.PI - 0.2);
+      ctx.stroke();
+    } else if (isLabCoat) {
+      // Inner teal V-neck + coat lapel line
+      ctx.fillStyle = shirtColor !== "#FFFFFF" ? shirtColor : "#0F766E";
+      ctx.beginPath();
+      ctx.moveTo(-6, shoulderY + 2);
+      ctx.lineTo(6, shoulderY + 2);
+      ctx.lineTo(0, shoulderY + 17);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.strokeStyle = inkColor;
+      ctx.lineWidth = 2.0;
+      ctx.beginPath();
+      ctx.moveTo(0, shoulderY + 17);
+      ctx.lineTo(0, hemY + 1);
+      ctx.stroke();
+    } else if (isJavi) {
+      // Iconic bold-outlined emerald green tie (#22C55E) matching original Javi avatar
+      const tieSway = Math.sin(localTime * 3.2) * 1.0;
+      ctx.fillStyle = accentColor;
+      ctx.strokeStyle = inkColor;
+      ctx.lineWidth = 2.5;
+      ctx.lineJoin = "round";
+
+      // Tie blade
+      ctx.beginPath();
+      ctx.moveTo(-2.5, shoulderY + 10);
+      ctx.lineTo(2.5, shoulderY + 10);
+      ctx.lineTo(6.2 + tieSway, shoulderY + 28);
+      ctx.lineTo(tieSway, shoulderY + 37);
+      ctx.lineTo(-6.2 + tieSway, shoulderY + 28);
+      ctx.closePath();
       ctx.fill();
       ctx.stroke();
-    } else {
-      ctx.moveTo(-15, shoulderY + 2);
-      ctx.lineTo(15, shoulderY + 2);
-      ctx.lineTo(17, hipY + 3);
-      ctx.lineTo(-17, hipY + 3);
-      ctx.closePath();
+
+      // Tie knot
+      ctx.beginPath();
+      ctx.roundRect(-4.0, shoulderY + 3, 8.0, 7.2, 2.5);
       ctx.fill();
       ctx.stroke();
     }
     ctx.restore();
   }
 
-  // Iconic green tie and collar for Javi
-  if (char.id === "char-javi") {
-    ctx.save();
-    ctx.strokeStyle = char.strokeColor || "#0F172A";
-    ctx.lineWidth = 2.5;
-    ctx.beginPath();
-    ctx.moveTo(-7, shoulderY + 2);
-    ctx.lineTo(0, shoulderY + 10);
-    ctx.lineTo(7, shoulderY + 2);
-    ctx.stroke();
+  // 4. Classic Smooth Curved Stickman Arms (Zero boxy sleeve cuffs!)
+  let lElbowX = -22;
+  let lElbowY = shoulderY + 22;
+  let lHandX = -26;
+  let lHandY = shoulderY + 42;
+  let lGesture: "point" | "open" | "fist" | "relaxed" = "relaxed";
 
-    ctx.fillStyle = "#22C55E";
-    ctx.strokeStyle = char.strokeColor || "#0F172A";
-    ctx.lineWidth = 2.2;
-    ctx.beginPath();
-    ctx.moveTo(0, shoulderY + 6);
-    ctx.lineTo(7, shoulderY + 18);
-    ctx.lineTo(0, shoulderY + 34);
-    ctx.lineTo(-7, shoulderY + 18);
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
-    ctx.restore();
-  }
+  let rElbowX = 22;
+  let rElbowY = shoulderY + 22;
+  let rHandX = 26;
+  let rHandY = shoulderY + 42;
+  let rGesture: "point" | "open" | "fist" | "relaxed" = "relaxed";
 
-  // Arms
-  let lElbowX = -24;
-  let lElbowY = shoulderY + 24;
-  let lHandX = -30;
-  let lHandY = shoulderY + 46;
-
-  let rElbowX = 24;
-  let rElbowY = shoulderY + 24;
-  let rHandX = 32;
-  let rHandY = shoulderY + 44;
-
-  const speechGesture = Math.sin(localTime * 7.2) * (0.4 + speechLevel * 1.1);
+  const speechGesture = Math.sin(localTime * 7.0) * (0.4 + speechLevel * 1.1);
 
   if (action === "pointing") {
     if (isPortrait) {
-      rElbowX = 28;
-      rElbowY = shoulderY - 22;
-      rHandX = 42;
-      rHandY = shoulderY - 56 + speechGesture * 4;
+      rElbowX = 26;
+      rElbowY = shoulderY - 14;
+      rHandX = 38;
+      rHandY = shoulderY - 44 + speechGesture * 3.5;
     } else {
-      rElbowX = 34;
-      rElbowY = shoulderY - 4;
-      rHandX = 68;
-      rHandY = shoulderY - 12 + speechGesture * 4;
+      rElbowX = 30;
+      rElbowY = shoulderY - 2;
+      rHandX = 58;
+      rHandY = shoulderY - 12 + speechGesture * 3.5;
     }
-    lHandX = -24;
-    lHandY = shoulderY + 36;
+    rGesture = "point";
+    lElbowX = -20;
+    lElbowY = shoulderY + 22;
+    lHandX = -22;
+    lHandY = shoulderY + 38;
+    lGesture = "relaxed";
   } else if (action === "explaining") {
-    lElbowX = -28;
+    lElbowX = -26;
     lElbowY = shoulderY + 14;
-    lHandX = -46;
-    lHandY = shoulderY + 2 + speechGesture * 7;
-    rElbowX = 28;
+    lHandX = -38;
+    lHandY = shoulderY - 2 + speechGesture * 6;
+    lGesture = "open";
+    rElbowX = 26;
     rElbowY = shoulderY + 14;
-    rHandX = 48;
-    rHandY = shoulderY + 4 - speechGesture * 7;
+    rHandX = 40;
+    rHandY = shoulderY - 1 - speechGesture * 6;
+    rGesture = "open";
   } else if (action === "thinking") {
     rElbowX = 22;
-    rElbowY = shoulderY + 10;
-    rHandX = 10;
-    rHandY = shoulderY - 18;
-    lElbowX = -22;
-    lElbowY = shoulderY + 22;
-    lHandX = -8;
-    lHandY = shoulderY + 30;
+    rElbowY = shoulderY + 12;
+    rHandX = 11;
+    rHandY = shoulderY - 12;
+    rGesture = "fist";
+    lElbowX = -20;
+    lElbowY = shoulderY + 23;
+    lHandX = -9;
+    lHandY = shoulderY + 31;
+    lGesture = "relaxed";
   } else if (action === "shocked" || action === "celebrating") {
-    lElbowX = -32;
-    lElbowY = shoulderY - 12;
-    lHandX = -40;
-    lHandY = shoulderY - 38 + gestureWave * 6;
-    rElbowX = 32;
-    rElbowY = shoulderY - 12;
-    rHandX = 40;
-    rHandY = shoulderY - 38 - gestureWave * 6;
+    lElbowX = -27;
+    lElbowY = shoulderY - 6;
+    lHandX = -36;
+    lHandY = shoulderY - 34 + gestureWave * 5;
+    lGesture = "open";
+    rElbowX = 27;
+    rElbowY = shoulderY - 6;
+    rHandX = 36;
+    rHandY = shoulderY - 34 - gestureWave * 5;
+    rGesture = "open";
   } else if (action === "waving") {
-    rElbowX = 32;
-    rElbowY = shoulderY - 10;
-    rHandX = 46 + Math.sin(localTime * 11) * 14;
-    rHandY = shoulderY - 36;
+    rElbowX = 29;
+    rElbowY = shoulderY - 8;
+    rHandX = 42 + Math.sin(localTime * 11) * 11;
+    rHandY = shoulderY - 34;
+    rGesture = "open";
   } else if (action === "writing_board" || action === "holding_tool") {
     if (isPortrait && action === "writing_board") {
       rElbowX = 26;
-      rElbowY = shoulderY - 24;
-      rHandX = 40 + Math.sin(localTime * 8) * 12;
-      rHandY = shoulderY - 54 + Math.cos(localTime * 6) * 6;
+      rElbowY = shoulderY - 18;
+      rHandX = 38 + Math.sin(localTime * 8) * 10;
+      rHandY = shoulderY - 46 + Math.cos(localTime * 6) * 5;
+      rGesture = "point";
     } else {
-      rElbowX = 34;
-      rElbowY = shoulderY + 4;
-      rHandX = 56;
-      rHandY = shoulderY - 14 + Math.sin(localTime * 9) * 7;
+      rElbowX = 30;
+      rElbowY = shoulderY + 6;
+      rHandX = 48;
+      rHandY = shoulderY - 10 + Math.sin(localTime * 7) * 5;
+      rGesture = action === "holding_tool" ? "fist" : "point";
     }
   } else if (action === "walking") {
-    lHandX = -20 - walkSwing * 0.6;
-    lHandY = shoulderY + 42;
-    rHandX = 20 + walkSwing * 0.6;
-    rHandY = shoulderY + 42;
+    lHandX = -19 - walkSwing * 0.55;
+    lHandY = shoulderY + 39;
+    rHandX = 19 + walkSwing * 0.55;
+    rHandY = shoulderY + 39;
   }
 
+  ctx.strokeStyle = inkColor;
+  ctx.lineWidth = lw * 0.9;
+  ctx.lineCap = "round";
   ctx.beginPath();
-  ctx.moveTo(-10, shoulderY + 4);
-  ctx.lineTo(lElbowX, lElbowY);
-  ctx.lineTo(lHandX, lHandY);
-  ctx.moveTo(10, shoulderY + 4);
-  ctx.lineTo(rElbowX, rElbowY);
-  ctx.lineTo(rHandX, rHandY);
+  ctx.moveTo(-armAnchorX, armAnchorY);
+  ctx.quadraticCurveTo(lElbowX, lElbowY, lHandX, lHandY);
+  ctx.moveTo(armAnchorX, armAnchorY);
+  ctx.quadraticCurveTo(rElbowX, rElbowY, rHandX, rHandY);
   ctx.stroke();
 
-  // Accessory in hand
+  drawClassicStickHand(
+    ctx,
+    lHandX,
+    lHandY,
+    Math.atan2(lHandY - lElbowY, lHandX - lElbowX),
+    lGesture,
+    inkColor,
+    lw
+  );
+  drawClassicStickHand(
+    ctx,
+    rHandX,
+    rHandY,
+    Math.atan2(rHandY - rElbowY, rHandX - rElbowX),
+    rGesture,
+    inkColor,
+    lw
+  );
+
+  // Classic Pointer or Multimeter accessory
   if (char.accessory === "pointer" && (action === "pointing" || action === "writing_board")) {
     ctx.save();
-    ctx.strokeStyle = char.accentColor || "#2563EB";
-    ctx.lineWidth = 3;
+    ctx.strokeStyle = inkColor;
+    ctx.lineWidth = 2.4;
+    ctx.lineCap = "round";
+    const tipX = isPortrait ? rHandX + 18 : rHandX + 32;
+    const tipY = isPortrait ? rHandY - 30 : rHandY - 13;
     ctx.beginPath();
-    ctx.moveTo(rHandX, rHandY);
-    if (isPortrait) {
-      ctx.lineTo(rHandX + 18, rHandY - 36);
-    } else {
-      ctx.lineTo(rHandX + 36, rHandY - 14);
-    }
+    ctx.moveTo(rHandX + 2, rHandY - 2);
+    ctx.lineTo(tipX, tipY);
     ctx.stroke();
+    ctx.fillStyle = accentColor;
+    ctx.beginPath();
+    ctx.arc(tipX, tipY, 3.2, 0, Math.PI * 2);
+    ctx.fill();
     ctx.restore();
   } else if (char.accessory === "multimeter" && action === "holding_tool") {
     ctx.save();
-    ctx.fillStyle = "#F59E0B";
-    ctx.strokeStyle = char.strokeColor;
-    ctx.lineWidth = 2.5;
-    drawRoundedRect(ctx, rHandX - 10, rHandY - 16, 22, 30, 4);
+    ctx.translate(rHandX, rHandY);
+    ctx.fillStyle = "#FACC15";
+    ctx.strokeStyle = inkColor;
+    ctx.lineWidth = 2.0;
+    drawRoundedRect(ctx, -9, -15, 18, 26, 3);
     ctx.fill();
     ctx.stroke();
-    ctx.fillStyle = "#E2E8F0";
-    ctx.fillRect(rHandX - 6, rHandY - 12, 14, 9);
+    ctx.fillStyle = "#D1FAE5";
+    ctx.fillRect(-6, -12, 12, 7);
+    ctx.fillStyle = inkColor;
+    ctx.beginPath();
+    ctx.arc(0, 3, 4, 0, Math.PI * 2);
+    ctx.fill();
     ctx.restore();
   }
 
-  // Head
-  const headY = shoulderY - 30;
-  const headR = 25;
+  // 5. Clean Neck & Crisp Flat White Stickman Head
+  ctx.strokeStyle = inkColor;
+  ctx.lineWidth = lw * 0.85;
+  ctx.beginPath();
+  ctx.moveTo(0, shoulderY + 2);
+  ctx.lineTo(0, shoulderY - 8);
+  ctx.stroke();
+
+  const headY = shoulderY - 29;
+  const headR = 25.5;
   ctx.save();
+  ctx.translate(0, headY);
+  ctx.rotate(headTilt);
+
   ctx.fillStyle = "#FFFFFF";
-  ctx.strokeStyle = char.strokeColor || "#0F172A";
-  ctx.lineWidth = lw;
+  ctx.strokeStyle = inkColor;
+  ctx.lineWidth = lw * 0.92;
   ctx.beginPath();
   if (char.headShape === "rounded_square") {
-    ctx.roundRect(-headR, headY - headR, headR * 2, headR * 2, 14);
+    ctx.roundRect(-headR, -headR, headR * 2, headR * 2, 14);
   } else {
-    ctx.arc(0, headY, headR, 0, Math.PI * 2);
+    ctx.arc(0, 0, headR, 0, Math.PI * 2);
   }
   ctx.fill();
   ctx.stroke();
 
-  // Hair
-  ctx.strokeStyle = char.strokeColor;
-  ctx.lineWidth = Math.max(2.6, lw * 0.85);
-  if (char.id === "char-javi") {
-    // Signature 3 short black hair strokes on top crown matching JAVI reference
-    ctx.beginPath();
-    ctx.moveTo(-10, headY - 23);
-    ctx.quadraticCurveTo(-5, headY - 35, 3, headY - 30);
-    ctx.moveTo(-3, headY - 24);
-    ctx.quadraticCurveTo(3, headY - 37, 11, headY - 29);
-    ctx.moveTo(5, headY - 22);
-    ctx.quadraticCurveTo(12, headY - 33, 18, headY - 25);
-    ctx.stroke();
-  } else if (char.hair === "spiky") {
-    ctx.beginPath();
-    ctx.moveTo(-14, headY - 21);
-    ctx.lineTo(-8, headY - 34);
-    ctx.lineTo(-1, headY - 24);
-    ctx.lineTo(6, headY - 36);
-    ctx.lineTo(13, headY - 22);
-    ctx.stroke();
-  } else if (char.hair === "neat") {
-    ctx.beginPath();
-    ctx.arc(0, headY - 4, headR - 1, Math.PI * 1.15, Math.PI * 1.85);
-    ctx.stroke();
-  } else if (char.hair === "ponytail") {
-    ctx.beginPath();
-    ctx.moveTo(-22, headY - 8);
-    ctx.quadraticCurveTo(-36, headY - 4, -32, headY + 14);
-    ctx.stroke();
-  } else if (char.hair === "curly") {
-    for (let a = -18; a <= 18; a += 9) {
+  // Crisp 2D Hair
+  drawClassicHair(ctx, char, headR, inkColor);
+
+  // Classic Solid Stickman Eyes
+  const blinkPhase = (localTime * 0.44) % 1;
+  const isBlinking = blinkPhase > 0.962;
+  const gazeX =
+    action === "pointing" ? 1.1 : action === "thinking" ? -1.0 : Math.sin(localTime * 1.1) * 0.45;
+  const gazeY = action === "thinking" ? -0.9 : 0;
+
+  for (const side of [-1, 1]) {
+    const ex = side * 7.8 + gazeX;
+    const ey = -5.5 + gazeY;
+
+    if (isBlinking) {
+      ctx.strokeStyle = inkColor;
+      ctx.lineWidth = 2.4;
       ctx.beginPath();
-      ctx.arc(a, headY - 24, 6, 0, Math.PI * 2);
+      ctx.moveTo(ex - 4, ey);
+      ctx.quadraticCurveTo(ex, ey + 2, ex + 4, ey);
       ctx.stroke();
+    } else {
+      ctx.fillStyle = inkColor;
+      ctx.beginPath();
+      const rx = char.eyes === "dot" ? 2.8 : 3.2;
+      const ry = char.eyes === "dot" ? 3.0 : 4.4;
+      ctx.ellipse(ex, ey, rx, ry, 0, 0, Math.PI * 2);
+      ctx.fill();
     }
   }
 
-  // Eyes (with occasional blink)
-  const blinkPhase = (localTime * 0.45) % 1;
-  const isBlinking = blinkPhase > 0.96;
-  ctx.fillStyle = char.strokeColor;
-
-  if (isBlinking) {
-    ctx.lineWidth = 2.5;
-    ctx.beginPath();
-    ctx.moveTo(-12, headY - 4);
-    ctx.lineTo(-5, headY - 4);
-    ctx.moveTo(5, headY - 4);
-    ctx.lineTo(12, headY - 4);
-    ctx.stroke();
-  } else {
-    const eyeR = char.eyes === "dot" ? 2.6 : 3.2;
-    ctx.beginPath();
-    ctx.arc(-8, headY - 4, eyeR, 0, Math.PI * 2);
-    ctx.arc(8, headY - 4, eyeR, 0, Math.PI * 2);
-    ctx.fill();
-  }
-
+  // Clean Glasses (for Maya)
   if (char.eyes === "glasses") {
-    ctx.lineWidth = 2.2;
+    ctx.strokeStyle = inkColor;
+    ctx.lineWidth = 2.0;
     ctx.beginPath();
-    ctx.roundRect(-15, headY - 10, 12, 11, 3);
-    ctx.roundRect(3, headY - 10, 12, 11, 3);
-    ctx.moveTo(-3, headY - 5);
-    ctx.lineTo(3, headY - 5);
+    ctx.roundRect(-15.5, -11, 12.5, 11, 3);
+    ctx.roundRect(3, -11, 12.5, 11, 3);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(-3, -5.5);
+    ctx.lineTo(3, -5.5);
     ctx.stroke();
   }
 
-  // Eyebrows based on emotion
-  ctx.lineWidth = 2.4;
+  // Simple Expressive Eyebrows
+  ctx.strokeStyle = inkColor;
+  ctx.lineWidth = 2.0;
+  ctx.lineCap = "round";
   ctx.beginPath();
   if (emotion === "surprised" || emotion === "excited") {
-    ctx.moveTo(-13, headY - 14);
-    ctx.lineTo(-4, headY - 16);
-    ctx.moveTo(4, headY - 16);
-    ctx.lineTo(13, headY - 14);
+    ctx.moveTo(-13, -13);
+    ctx.quadraticCurveTo(-8, -16, -3.5, -13);
+    ctx.moveTo(3.5, -13);
+    ctx.quadraticCurveTo(8, -16, 13, -13);
   } else if (emotion === "confused" || emotion === "focused") {
-    ctx.moveTo(-13, headY - 12);
-    ctx.lineTo(-4, headY - 10);
-    ctx.moveTo(4, headY - 14);
-    ctx.lineTo(13, headY - 12);
+    ctx.moveTo(-12.5, -12);
+    ctx.quadraticCurveTo(-8, -11, -3.5, -10);
+    ctx.moveTo(3.5, -13);
+    ctx.quadraticCurveTo(8, -14.5, 12.5, -12);
   } else {
-    ctx.moveTo(-12, headY - 12);
-    ctx.lineTo(-5, headY - 12);
-    ctx.moveTo(5, headY - 12);
-    ctx.lineTo(12, headY - 12);
+    ctx.moveTo(-12, -11.5);
+    ctx.quadraticCurveTo(-8, -13, -4, -11.5);
+    ctx.moveTo(4, -11.5);
+    ctx.quadraticCurveTo(8, -13, 12, -11.5);
   }
   ctx.stroke();
 
-  // Mouth (syllable-accurate lip-sync driven by speechLevel 0..1)
-  ctx.lineWidth = 2.6;
-  const mouthOpen = Math.max(0, Math.min(9.0, speechLevel * 9.5));
-  ctx.beginPath();
+  // Dynamic Classic Cartoon Lip-Synced Mouth (only active speaker opens mouth)
+  const mouthOpen = isSpeaking ? Math.max(0, Math.min(9.0, speechLevel * 9.5)) : 0;
+  const mouthY = 8.5;
+  ctx.save();
+  ctx.strokeStyle = inkColor;
+  ctx.lineCap = "round";
   if (mouthOpen > 0.55) {
-    const rx = 5.2 + mouthOpen * 0.36;
-    const ry = 1.6 + mouthOpen * 0.7;
-    ctx.ellipse(0, headY + 10, rx, ry, 0, 0, Math.PI * 2);
-    ctx.fillStyle = char.strokeColor || "#0F172A";
+    const rx = 7.2 + mouthOpen * 0.35;
+    const ry = 2.0 + mouthOpen * 0.72;
+    ctx.fillStyle = inkColor;
+    ctx.lineWidth = 2.2;
+    ctx.beginPath();
+    ctx.ellipse(0, mouthY + 1, rx, ry, 0, 0, Math.PI * 2);
     ctx.fill();
-    if (mouthOpen > 2.8) {
-      ctx.beginPath();
-      ctx.ellipse(0, headY + 10 + ry * 0.34, rx * 0.56, ry * 0.4, 0, 0, Math.PI * 2);
-      ctx.fillStyle = "#F87171";
-      ctx.fill();
-    }
+    ctx.fillStyle = "#FFFFFF";
+    ctx.beginPath();
+    ctx.ellipse(0, mouthY + 1 - ry * 0.48, rx * 0.72, Math.max(1.2, ry * 0.32), 0, 0, Math.PI * 2);
+    ctx.fill();
   } else if (emotion === "surprised") {
-    ctx.ellipse(0, headY + 11, 4.5, 4.5, 0, 0, Math.PI * 2);
-    ctx.stroke();
-  } else if (emotion === "happy" || emotion === "excited") {
-    ctx.arc(0, headY + 6, 8, 0.2, Math.PI - 0.2);
+    ctx.fillStyle = inkColor;
+    ctx.beginPath();
+    ctx.ellipse(0, mouthY + 1, 4.2, 4.5, 0, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (emotion === "happy" || emotion === "excited" || isJavi) {
+    // Wide classic Javi cartoon smile matching original avatar
+    ctx.fillStyle = "#FFFFFF";
+    ctx.lineWidth = 2.8;
+    ctx.beginPath();
+    ctx.moveTo(-12, mouthY - 2);
+    ctx.quadraticCurveTo(0, mouthY + 13, 12, mouthY - 2);
+    ctx.quadraticCurveTo(0, mouthY + 4.5, -12, mouthY - 2);
+    ctx.closePath();
+    ctx.fill();
     ctx.stroke();
   } else {
-    ctx.moveTo(-6, headY + 11);
-    ctx.lineTo(6, headY + 11);
+    ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    ctx.moveTo(-6.5, mouthY + 1);
+    ctx.quadraticCurveTo(0, mouthY + 3.5, 6.5, mouthY + 1);
+    ctx.stroke();
+  }
+  ctx.restore();
+
+  ctx.restore(); // end head
+
+  // Crisp host nameplate below feet + active speaker underline
+  ctx.fillStyle = isSpeaking ? inkColor : "rgba(71, 85, 105, 0.72)";
+  ctx.font = "700 11px 'JetBrains Mono', monospace";
+  ctx.textAlign = "center";
+  ctx.fillText(char.name.toUpperCase(), 0, 91);
+  if (isSpeaking) {
+    ctx.strokeStyle = accentColor;
+    ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    ctx.moveTo(-16, 95);
+    ctx.lineTo(16, 95);
     ctx.stroke();
   }
 
-  ctx.restore();
-  ctx.restore();
+  ctx.restore(); // end character
 }
 
 function drawResistorSymbol(
@@ -1099,10 +1359,14 @@ export function renderProjectFrame(
   character: StickmanCharacter,
   timeSec: number,
   width: number,
-  height: number
+  height: number,
+  companionCharacter?: StickmanCharacter
 ): void {
   const style =
     VISUAL_STYLE_META[project.visualStyle] || VISUAL_STYLE_META.minimal_line;
+  const companion =
+    companionCharacter ||
+    resolveCompanionCharacter(DEFAULT_CHARACTERS, character.id, project.companionId);
 
   const timeline = buildSceneTimeline(project.scenes);
   if (timeline.length === 0) {
@@ -1184,9 +1448,19 @@ export function renderProjectFrame(
   ctx.stroke();
 
   const speechLevel = sampleSpeechLevel(scene, localTime);
+  const isCompanionSpeaking = scene.speaker === "companion";
+  const primaryAction: CharacterAction = isCompanionSpeaking
+    ? scene.characterAction === "pointing"
+      ? "pointing"
+      : "thinking"
+    : scene.characterAction;
+  const companionAction: CharacterAction =
+    scene.companionAction || (isCompanionSpeaking ? "explaining" : "thinking");
+  const companionEmotion: CharacterEmotion =
+    scene.companionEmotion || (isCompanionSpeaking ? "confused" : "focused");
 
   if (isPortrait) {
-    // 9:16 Vertical Composition: Diagram upper-mid, Stickman presenter lower-mid
+    // 9:16 Vertical Composition: Diagram upper-mid, Dual-Host Stickmen side-by-side lower-mid
     const diagX = width * 0.06;
     const diagY = height * 0.15;
     const diagW = width * 0.88;
@@ -1204,38 +1478,66 @@ export function renderProjectFrame(
       diagH
     );
 
-    const charScale = Math.min(width, height) / 420;
+    const charScale = Math.min(width, height) / 485;
     drawStickman(
       ctx,
       character,
-      width * 0.5,
-      height * 0.65,
+      width * 0.31,
+      height * 0.655,
       charScale,
-      scene.characterAction,
+      primaryAction,
       scene.characterEmotion,
       localTime,
-      speechLevel,
-      true
+      isCompanionSpeaking ? 0 : speechLevel,
+      true,
+      !isCompanionSpeaking
+    );
+    drawStickman(
+      ctx,
+      companion,
+      width * 0.69,
+      height * 0.655,
+      charScale,
+      companionAction,
+      companionEmotion,
+      localTime,
+      isCompanionSpeaking ? speechLevel : 0,
+      true,
+      isCompanionSpeaking
     );
   } else {
-    // 16:9 / 1:1 Composition: Stickman left, Diagram right
-    const charScale = Math.min(width, height) / 400;
+    // 16:9 / 1:1 Composition: Dual-Host Stickmen left, Diagram right
+    const charScale = Math.min(width, height) / 475;
     drawStickman(
       ctx,
       character,
-      width * 0.22,
-      height * 0.56,
+      width * 0.145,
+      height * 0.58,
       charScale,
-      scene.characterAction,
+      primaryAction,
       scene.characterEmotion,
       localTime,
-      speechLevel,
-      false
+      isCompanionSpeaking ? 0 : speechLevel,
+      false,
+      !isCompanionSpeaking
+    );
+    drawStickman(
+      ctx,
+      companion,
+      width * 0.285,
+      height * 0.58,
+      charScale,
+      companionAction,
+      companionEmotion,
+      localTime,
+      isCompanionSpeaking ? speechLevel : 0,
+      false,
+      isCompanionSpeaking
     );
 
-    const diagX = width * 0.38;
+    const diagX = width * 0.4;
     const diagY = height * 0.18;
-    const diagW = width * 0.56;
+    const diagW = width * 0.54;
     const diagH = height * 0.58;
 
     drawSceneVisuals(

@@ -882,6 +882,8 @@ async function createApp() {
         visualStyle?: string;
         narrationStyle?: string;
         characterName?: string;
+        companionName?: string;
+        companionRole?: string;
       };
 
       const topic = (body.topic || "").trim();
@@ -894,14 +896,19 @@ async function createApp() {
       }
 
       const targetDurationSec = Math.max(
-        15,
-        Math.min(600, Number(body.targetDurationSec) || 40)
+        30,
+        Math.min(600, Number(body.targetDurationSec) || 45)
       );
       const sceneCount = Math.max(
-        3,
+        4,
         Math.min(12, Math.round(targetDurationSec / 6.5))
       );
       const targetWords = Math.round((targetDurationSec / 60) * 150);
+      const primaryHost = (body.characterName || "Javi").trim() || "Javi";
+      const companionHost =
+        (body.companionName || (primaryHost === "Alex" ? "Maya" : "Alex")).trim();
+      const companionRole =
+        (body.companionRole || "Curious Co-Host").trim();
 
       // Step 1: Dedicated Research Agent
       const { researchSummary, researchSources } = await runResearchAgent({
@@ -911,21 +918,22 @@ async function createApp() {
       });
 
       // Step 2: Dedicated Storyboard & Visual Direction Agent
-      const prompt = `Create a complete stickman animated explainer video production plan tailored specifically to the researched facts below.
+      const prompt = `Create a complete dual-host animated stickman explainer video production plan tailored specifically to the researched facts below.
 Topic: ${topic || "Based on provided script/article"}
 Source notes or script: ${sourceText || "None provided — use the researched facts below."}
 Researched Facts & Context:
 ${researchSummary || "Research the topic accurately using technical and domain knowledge."}
 
 Target Audience: ${body.audience || "Beginners and curious general viewers"}
-Target Duration: ${targetDurationSec} seconds (~${targetWords} spoken words total across ${sceneCount} scenes)
+Target Duration: ${targetDurationSec} seconds (~${targetWords} spoken words total across ${sceneCount} scenes; keep total pacing right around ${targetDurationSec} seconds)
 Aspect Ratio: ${body.orientation || "9:16"}
 Visual Style: ${body.visualStyle || "minimal_line"}
 Narration Style: ${body.narrationStyle || "Educational, friendly, energetic"}
-Presenter Character Name: ${body.characterName || "Javi"}
+Primary Host: ${primaryHost} (speaker: "primary")
+Companion Co-Host: ${companionHost} (${companionRole}, speaker: "companion") — BOTH hosts appear together in every scene!
 
 Rules:
-1. Write crisp, high-retention spoken narration per scene grounded in the researched facts. Avoid robotic phrasing.
+1. Write crisp conversational dialogue alternating naturally between "${primaryHost}" (speaker: "primary", explains mechanisms/facts) and "${companionHost}" (speaker: "companion", asks curious beginner questions, voices common misconceptions, or connects analogies). At least 2 scenes MUST use speaker: "companion" and at least 2 scenes MUST use speaker: "primary".
 2. Tailor EVERY scene's visuals and components strictly to THIS topic and description. Never reuse unrelated templates (do NOT use LED/resistor circuit visuals unless the topic is actually about LEDs/circuits/resistors!).
 3. Choose the best visualType for each scene from:
    - "custom_illustration": bespoke topic-specific realistic component photo or detailed cutaway diagram (RECOMMENDED for most scenes featuring physical parts, electronics, hardware, science, nature, or inventions)
@@ -935,15 +943,16 @@ Rules:
    - "character_scene": presenter speaking/demonstrating key ideas alongside an illustrated card
    - "cta_card": closing takeaway and call to action
    - "circuit_direct_led" / "circuit_series_resistor" / "water_pipe_analogy": ONLY if the topic specifically covers LEDs, resistors, or fluid flow restriction.
-4. Choose characterAction from: "idle", "walking", "pointing", "thinking", "shocked", "explaining", "celebrating", "holding_tool", "writing_board", "waving".
-5. Choose characterEmotion from: "neutral", "happy", "confused", "surprised", "focused", "excited".
-6. Choose cameraMotion from: "static", "slow_push", "pan_left", "pan_right", "shake".
-7. Choose transition from: "fade", "slide", "cut".
-8. Choose sfx from: "none", "pop", "whoosh", "spark", "ding", "warning", "click".
-9. Populate diagramLabels (3-6 short crisp labels relevant to that scene — for comparison_split provide 6 labels: Left Title, Left Value, Left Subtext, Right Title, Right Value, Right Subtext).
-10. Populate imagePrompt: a concrete, detailed visual description of the exact physical component, hardware, mechanism, and callouts for THIS scene.
-11. Populate componentPhotoQuery: a concise 2-4 word tangible physical noun phrase for looking up a real photograph of the component or subject (e.g., "electrolytic capacitor", "silicon solar cell", "brushless electric motor", "integrated circuit").
-12. Populate modelVideoPrompt for Mode A AI video generators.`;
+4. Choose characterAction (for ${primaryHost}) and companionAction (for ${companionHost}) from: "idle", "walking", "pointing", "thinking", "shocked", "explaining", "celebrating", "holding_tool", "writing_board", "waving".
+5. Choose characterEmotion (for ${primaryHost}) and companionEmotion (for ${companionHost}) from: "neutral", "happy", "confused", "surprised", "focused", "excited".
+6. Set speaker to "primary" or "companion", and speakerName to "${primaryHost}" or "${companionHost}".
+7. Choose cameraMotion from: "static", "slow_push", "pan_left", "pan_right", "shake".
+8. Choose transition from: "fade", "slide", "cut".
+9. Choose sfx from: "none", "pop", "whoosh", "spark", "ding", "warning", "click".
+10. Populate diagramLabels (3-6 short crisp labels relevant to that scene — for comparison_split provide 6 labels: Left Title, Left Value, Left Subtext, Right Title, Right Value, Right Subtext).
+11. Populate imagePrompt: a concrete, detailed visual description of the exact physical component, hardware, mechanism, and callouts for THIS scene.
+12. Populate componentPhotoQuery: a concise 2-4 word tangible physical noun phrase for looking up a real photograph of the component or subject (e.g., "electrolytic capacitor", "silicon solar cell", "brushless electric motor", "integrated circuit").
+13. Populate modelVideoPrompt for Mode A AI video generators.`;
 
       const planSchema = {
         type: Type.OBJECT,
@@ -957,11 +966,15 @@ Rules:
               type: Type.OBJECT,
               properties: {
                 title: { type: Type.STRING },
+                speaker: { type: Type.STRING },
+                speakerName: { type: Type.STRING },
                 narration: { type: Type.STRING },
                 durationSec: { type: Type.NUMBER },
                 visualType: { type: Type.STRING },
                 characterAction: { type: Type.STRING },
                 characterEmotion: { type: Type.STRING },
+                companionAction: { type: Type.STRING },
+                companionEmotion: { type: Type.STRING },
                 cameraMotion: { type: Type.STRING },
                 transition: { type: Type.STRING },
                 sfx: { type: Type.STRING },
@@ -977,11 +990,15 @@ Rules:
               },
               required: [
                 "title",
+                "speaker",
+                "speakerName",
                 "narration",
                 "durationSec",
                 "visualType",
                 "characterAction",
                 "characterEmotion",
+                "companionAction",
+                "companionEmotion",
                 "cameraMotion",
                 "transition",
                 "sfx",
@@ -999,7 +1016,7 @@ Rules:
       };
 
       const systemInstruction =
-        "You are an expert stickman animation director, storyboarder, and educational scriptwriter. Return valid structured JSON matching the schema precisely.";
+        `You are an expert dual-host stickman animation director, storyboarder, and educational scriptwriter crafting natural conversations between ${primaryHost} and ${companionHost}. Return valid structured JSON matching the schema precisely.`;
 
       let response;
       const storyboardLabel = `Storyboard: ${(topic || "Custom Script").slice(0, 48)}`;

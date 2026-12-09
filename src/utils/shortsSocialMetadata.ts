@@ -54,7 +54,9 @@ function buildFirstComments(
     questionText = `From Video #${numPad} 🔋 What's the most surprising thing about how energy gets stored or converted here—and which power topic should JAVI cover next? Tell me below! 👇`;
     pollText = `Quick poll: Which power tech excites you more for everyday builds—faster batteries or higher-efficiency solar cells? Reply A or B! 👇`;
   } else {
-    questionText = `Quick question after watching Video #${numPad} (${cleanTopic}) ⚡ Did this breakdown make sense in 30 seconds, and which topic should we animate next in the 60-video series? Comment below! 👇`;
+    const companionName =
+      job.companionName || (job.videoNumber % 2 === 0 ? "Maya" : "Alex");
+    questionText = `Quick question after watching Video #${numPad} (${cleanTopic}) ⚡ Did Javi and ${companionName}'s breakdown make sense in under a minute, and which topic should we animate next in the 60-video series? Comment below! 👇`;
     pollText = `Be honest—before this Short, did you already know the real reason behind "${cleanTopic}"? Reply YES or LEARNED SOMETHING NEW! 👇`;
   }
 
@@ -150,8 +152,10 @@ export function generateVideoSocialMetadata(
   const hashtagsString = combinedTags.join(" ");
 
   // 3. YouTube Shorts Description with overview, takeaway, and series info
+  const companionName =
+    job.companionName || (job.videoNumber % 2 === 0 ? "Maya" : "Alex");
   const descriptionLines: string[] = [
-    `Learn ${cleanTopic.toLowerCase()} in 30 seconds with JAVI!`,
+    `Learn ${cleanTopic.toLowerCase()} in under a minute with JAVI & ${companionName}!`,
     "",
     job.description,
   ];

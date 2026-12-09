@@ -1,6 +1,9 @@
 import { Maximize2, Pause, Play, RotateCcw } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { DEFAULT_CHARACTERS } from "../data/defaults";
+import {
+  DEFAULT_CHARACTERS,
+  resolveCompanionCharacter,
+} from "../data/defaults";
 import { buildSceneTimeline, renderProjectFrame } from "../engine/stickmanRenderer";
 import type { Project, Scene, ShortsVideoJob } from "../types/studio";
 import { buildCaptionsFromScenes, getTotalProjectDuration } from "../utils/captions";
@@ -35,8 +38,23 @@ function extractShortKeywords(topic: string, description: string): string[] {
   return unique.length >= 2 ? unique : ["Core Principle", "Real Circuit", "Key Takeaway"];
 }
 
-function buildDraftPreviewProject(job: ShortsVideoJob): Project {
+function buildDraftPreviewProject(job: ShortsVideoJob): {
+  project: Project;
+  companion: (typeof DEFAULT_CHARACTERS)[number];
+} {
   const javi = DEFAULT_CHARACTERS[0];
+  const preferredCompanionId =
+    job.companionId || (job.videoNumber % 2 === 0 ? "char-maya" : "char-alex");
+  const companion = resolveCompanionCharacter(
+    DEFAULT_CHARACTERS,
+    javi.id,
+    preferredCompanionId
+  );
+  const targetSec = Math.max(
+    30,
+    Math.min(60, job.targetDurationSec || (job.videoNumber % 3 === 0 ? 55 : 42))
+  );
+  const scale = targetSec / 30;
   let scenes: Scene[];
 
   if (job.scenes.length > 0) {
@@ -44,17 +62,31 @@ function buildDraftPreviewProject(job: ShortsVideoJob): Project {
       id: sc.id,
       order: sc.order,
       title: sc.title,
+      speaker: sc.speaker === "companion" ? "companion" : "primary",
+      speakerName:
+        sc.speakerName ||
+        (sc.speaker === "companion" ? companion.name : javi.name),
       narration: sc.narration,
       durationSec: sc.durationSec || 6,
       visualType: (sc.visualType as Scene["visualType"]) || "diagram_flow",
-      characterAction: (sc.characterAction as Scene["characterAction"]) || "explaining",
-      characterEmotion: (sc.characterEmotion as Scene["characterEmotion"]) || "happy",
+      characterAction:
+        (sc.characterAction as Scene["characterAction"]) || "explaining",
+      characterEmotion:
+        (sc.characterEmotion as Scene["characterEmotion"]) || "happy",
+      companionAction:
+        (sc.companionAction as Scene["companionAction"]) ||
+        (sc.speaker === "companion" ? "thinking" : "explaining"),
+      companionEmotion:
+        (sc.companionEmotion as Scene["companionEmotion"]) ||
+        (sc.speaker === "companion" ? "confused" : "focused"),
       cameraMotion: (sc.cameraMotion as Scene["cameraMotion"]) || "slow_push",
       transition: (sc.transition as Scene["transition"]) || "fade",
       sfx: (sc.sfx as Scene["sfx"]) || "pop",
       sfxVolume: 0.4,
       headline: sc.headline || sc.title,
-      diagramLabels: sc.diagramLabels?.length ? sc.diagramLabels : [job.topic.slice(0, 26)],
+      diagramLabels: sc.diagramLabels?.length
+        ? sc.diagramLabels
+        : [job.topic.slice(0, 26)],
       visualMetaphor: sc.visualMetaphor || "",
       modelVideoPrompt: sc.visualInstructions || "",
       imageUrl: sc.imageUrl,
@@ -73,11 +105,15 @@ function buildDraftPreviewProject(job: ShortsVideoJob): Project {
         id: `draft_${job.videoNumber}_1`,
         order: 1,
         title: "Hook",
+        speaker: "primary",
+        speakerName: javi.name,
         narration: job.topic,
-        durationSec: 7.5,
+        durationSec: Number((7.5 * scale).toFixed(1)),
         visualType: isLed ? "circuit_direct_led" : "diagram_flow",
         characterAction: "shocked",
         characterEmotion: "surprised",
+        companionAction: "thinking",
+        companionEmotion: "confused",
         cameraMotion: "slow_push",
         transition: "cut",
         sfx: "pop",
@@ -90,17 +126,21 @@ function buildDraftPreviewProject(job: ShortsVideoJob): Project {
       {
         id: `draft_${job.videoNumber}_2`,
         order: 2,
-        title: "How It Works",
-        narration: job.description,
-        durationSec: 8,
-        visualType: isLed ? "comparison_split" : "comparison_split",
+        title: `${companion.name} Asks Why`,
+        speaker: "companion",
+        speakerName: companion.name,
+        narration: `Wait Javi — why does ${job.topic.toLowerCase()} work like that? ${job.description}`,
+        durationSec: Number((8 * scale).toFixed(1)),
+        visualType: "comparison_split",
         characterAction: "pointing",
         characterEmotion: "focused",
+        companionAction: "thinking",
+        companionEmotion: "confused",
         cameraMotion: "static",
         transition: "fade",
         sfx: "none",
         sfxVolume: 0.3,
-        headline: `Core Concept · #${String(job.videoNumber).padStart(2, "0")}`,
+        headline: `${companion.name}'s Question · #${String(job.videoNumber).padStart(2, "0")}`,
         diagramLabels: [keywords[0] || "Input", keywords[1] || "Output"],
         visualMetaphor: "",
         modelVideoPrompt: "",
@@ -108,12 +148,16 @@ function buildDraftPreviewProject(job: ShortsVideoJob): Project {
       {
         id: `draft_${job.videoNumber}_3`,
         order: 3,
-        title: "Mechanism",
+        title: "Javi Breaks It Down",
+        speaker: "primary",
+        speakerName: javi.name,
         narration: `Day ${job.day}, Slot ${job.slotOfDay}: ${job.description}`,
-        durationSec: 8,
+        durationSec: Number((8 * scale).toFixed(1)),
         visualType: isLed ? "circuit_series_resistor" : "formula_board",
         characterAction: "explaining",
         characterEmotion: "happy",
+        companionAction: "pointing",
+        companionEmotion: "focused",
         cameraMotion: "slow_push",
         transition: "fade",
         sfx: "none",
@@ -127,17 +171,23 @@ function buildDraftPreviewProject(job: ShortsVideoJob): Project {
         id: `draft_${job.videoNumber}_4`,
         order: 4,
         title: "Takeaway",
-        narration: `Draft storyboard preview ready to render as 1080×1920 MP4.`,
-        durationSec: 6.5,
+        speaker: "primary",
+        speakerName: javi.name,
+        narration: `Dual-host storyboard preview (${targetSec}s target) ready to render as 1080×1920 MP4.`,
+        durationSec: Number((6.5 * scale).toFixed(1)),
         visualType: "cta_card",
         characterAction: "celebrating",
         characterEmotion: "excited",
+        companionAction: "celebrating",
+        companionEmotion: "happy",
         cameraMotion: "static",
         transition: "fade",
         sfx: "ding",
         sfxVolume: 0.4,
         headline: "JAVI Shorts Studio",
-        diagramLabels: [`#${String(job.videoNumber).padStart(2, "0")} · 30s Vertical`],
+        diagramLabels: [
+          `#${String(job.videoNumber).padStart(2, "0")} · ${javi.name} & ${companion.name}`,
+        ],
         visualMetaphor: "",
         modelVideoPrompt: "",
       },
@@ -145,29 +195,33 @@ function buildDraftPreviewProject(job: ShortsVideoJob): Project {
   }
 
   return {
-    id: `preview_${job.videoNumber}`,
-    name: job.topic,
-    topic: job.topic,
-    audience: "Beginners",
-    mode: "code_engine",
-    automationLevel: "full_auto",
-    aspectRatio: "9:16",
-    resolution: "1080p",
-    fps: 24,
-    platform: "YouTube Shorts",
-    visualStyle: "minimal_line",
-    characterId: javi.id,
-    ttsModel: "gemini-3.8-flash-tts",
-    voiceName: "Puck",
-    voiceDirection: javi.voiceDirection,
-    musicMood: "technology",
-    musicVolume: 0.12,
-    captionStyle: "bold_educational",
-    captionsEnabled: true,
-    scenes,
-    captions: buildCaptionsFromScenes(scenes),
-    lastRender: null,
-    updatedAt: job.updatedAt,
+    companion,
+    project: {
+      id: `preview_${job.videoNumber}`,
+      name: job.topic,
+      topic: job.topic,
+      audience: "Beginners",
+      mode: "code_engine",
+      automationLevel: "full_auto",
+      aspectRatio: "9:16",
+      resolution: "1080p",
+      fps: 24,
+      platform: "YouTube Shorts",
+      visualStyle: "minimal_line",
+      characterId: javi.id,
+      companionId: companion.id,
+      ttsModel: "gemini-3.8-flash-tts",
+      voiceName: "Puck",
+      voiceDirection: javi.voiceDirection,
+      musicMood: "technology",
+      musicVolume: 0.12,
+      captionStyle: "bold_educational",
+      captionsEnabled: true,
+      scenes,
+      captions: buildCaptionsFromScenes(scenes),
+      lastRender: null,
+      updatedAt: job.updatedAt,
+    },
   };
 }
 
@@ -181,7 +235,10 @@ export function ShortsPreviewPlayer({
   const [draftPlaying, setDraftPlaying] = useState(autoPlayDraft);
   const [draftTimeSec, setDraftTimeSec] = useState(0);
 
-  const draftProject = useMemo(() => buildDraftPreviewProject(job), [job]);
+  const { project: draftProject, companion: draftCompanion } = useMemo(
+    () => buildDraftPreviewProject(job),
+    [job]
+  );
   const draftDuration = useMemo(
     () => Math.max(1, getTotalProjectDuration(draftProject.scenes)),
     [draftProject.scenes]
@@ -208,9 +265,10 @@ export function ShortsPreviewPlayer({
       DEFAULT_CHARACTERS[0],
       draftTimeSec,
       360,
-      640
+      640,
+      draftCompanion
     );
-  }, [job.mp4Url, draftProject, draftTimeSec]);
+  }, [job.mp4Url, draftProject, draftCompanion, draftTimeSec]);
 
   // Animate canvas playback when playing draft preview
   useEffect(() => {

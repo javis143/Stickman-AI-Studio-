@@ -1,5 +1,5 @@
 import type { ShortsVideoJob } from "../types/studio";
-import { getDownloadUrl } from "./download";
+import { fetchVerifiedAssetBlob } from "./download";
 
 const DB_NAME = "javi_shorts_vault";
 const DB_VERSION = 1;
@@ -152,23 +152,17 @@ export async function fetchAndCacheMp4InVault(
 ): Promise<VaultVideoEntry | null> {
   if (!job.mp4Url || job.mp4Url.startsWith("blob:")) return null;
 
-  const endpoint = getDownloadUrl(job.mp4Url, job.outputFilename);
-  const res = await fetch(endpoint, {
-    method: "GET",
-    credentials: "same-origin",
-    cache: "no-store",
-  });
-  const ct = (res.headers.get("content-type") || "").toLowerCase();
-  if (!res.ok || ct.includes("text/html")) {
+  let mp4Blob: Blob;
+  try {
+    mp4Blob = await fetchVerifiedAssetBlob(job.mp4Url, job.outputFilename);
+  } catch {
     return null;
   }
 
-  const buffer = await res.arrayBuffer();
+  const buffer = await mp4Blob.slice(0, 64).arrayBuffer();
   if (!isMp4MagicBuffer(buffer)) {
     return null;
   }
-
-  const mp4Blob = new Blob([buffer], { type: "video/mp4" });
   let thumbBlob: Blob | null = null;
 
   if (job.thumbnailUrl && !job.thumbnailUrl.startsWith("blob:")) {

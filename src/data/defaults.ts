@@ -124,16 +124,44 @@ export const VISUAL_STYLE_META: Record<
   },
 };
 
+export function resolveCompanionCharacter(
+  characters: StickmanCharacter[],
+  primaryCharId: string,
+  preferredCompanionId?: string
+): StickmanCharacter {
+  const pool = characters.length > 0 ? characters : DEFAULT_CHARACTERS;
+  const primary = pool.find((c) => c.id === primaryCharId) || pool[0];
+
+  if (preferredCompanionId && preferredCompanionId !== primary.id) {
+    const exact = pool.find((c) => c.id === preferredCompanionId);
+    if (exact) return exact;
+  }
+
+  // Always pair Javi with Alex or Maya (never solo!)
+  if (primary.id === "char-javi") {
+    return (
+      pool.find((c) => c.id === "char-alex") ||
+      pool.find((c) => c.id === "char-maya") ||
+      DEFAULT_CHARACTERS[2]
+    );
+  }
+  return (
+    pool.find((c) => c.id === "char-javi") ||
+    pool.find((c) => c.id !== primary.id) ||
+    DEFAULT_CHARACTERS[0]
+  );
+}
+
 export const PRODUCTION_PRESETS = [
   {
     id: "educational_short",
     label: "Educational Short",
     aspectRatio: "9:16" as AspectRatio,
-    durationSec: 36,
+    durationSec: 45,
     visualStyle: "minimal_line" as VisualStyle,
     platform: "YouTube Shorts" as const,
     musicMood: "technology" as const,
-    summary: "30–60s vertical, crisp visuals, punchy hook",
+    summary: "30–60s dual-host vertical explainer",
   },
   {
     id: "engineering_explainer",
@@ -159,7 +187,7 @@ export const PRODUCTION_PRESETS = [
     id: "advertisement",
     label: "Product / App Promo",
     aspectRatio: "9:16" as AspectRatio,
-    durationSec: 30,
+    durationSec: 35,
     visualStyle: "modern_pop" as VisualStyle,
     platform: "Instagram Reels" as const,
     musicMood: "energetic" as const,
@@ -203,6 +231,7 @@ export function createLedTestProject(): Project {
     platform: "YouTube Shorts",
     visualStyle: "minimal_line",
     characterId: "char-javi",
+    companionId: "char-alex",
     ttsModel: "gemini-3.8-flash-lite-tts",
     voiceName: "Puck",
     voiceDirection: DEFAULT_VOICE_DIRECTION,
@@ -218,12 +247,16 @@ export function createLedTestProject(): Project {
         id: "scene-led-1",
         order: 1,
         title: "Hook: Direct 5V Connection Danger",
+        speaker: "primary",
+        speakerName: "Javi",
         narration:
-          "Ever connected an LED directly to a power supply? You could burn it out! Here's why.",
-        durationSec: 5.5,
+          "Ever wired an LED straight to a battery and watched it pop? Watch what happens with zero current protection!",
+        durationSec: 6.0,
         visualType: "circuit_direct_led",
         characterAction: "shocked",
         characterEmotion: "surprised",
+        companionAction: "shocked",
+        companionEmotion: "surprised",
         cameraMotion: "shake",
         transition: "cut",
         sfx: "spark",
@@ -231,41 +264,49 @@ export function createLedTestProject(): Project {
         headline: "No Resistor = Instant Overload",
         diagramLabels: ["5V DC Supply", "LED (2V Drop)", "Excess Current!", "Burnout Risk"],
         visualMetaphor:
-          "Stickman reacts in shock as a 5V battery wired straight to an LED overheats with warning sparks.",
+          "Javi and Alex react in shock as a 5V battery wired straight to an LED overheats with warning sparks.",
         modelVideoPrompt:
-          "Minimalist 2D stickman animation, 9:16 vertical, clean white drafting background. A stickman presenter looks shocked as an LED wired directly to a 5V power supply flashes red and emits tiny comic smoke puffs.",
+          "Two classic 2D stickman characters, Javi and Alex, react in shock as an LED wired directly to a 5V power supply flashes red.",
       },
       {
         id: "scene-led-2",
         order: 2,
-        title: "Excess Current Explained",
+        title: "Alex Asks Why It Burns Out",
+        speaker: "companion",
+        speakerName: "Alex",
         narration:
-          "An LED needs controlled current. Without a limit, current spikes way past what the diode can handle.",
-        durationSec: 6.0,
+          "Wait, Javi—why doesn't the LED just take the little bit of current it needs from the battery?",
+        durationSec: 5.5,
         visualType: "comparison_split",
-        characterAction: "explaining",
+        characterAction: "thinking",
         characterEmotion: "focused",
+        companionAction: "explaining",
+        companionEmotion: "confused",
         cameraMotion: "slow_push",
         transition: "slide",
-        sfx: "warning",
-        sfxVolume: 0.55,
+        sfx: "pop",
+        sfxVolume: 0.5,
         headline: "Safe: 20 mA vs Unsafe: 200+ mA",
         diagramLabels: ["Target: 20 mA", "Unrestricted Spike", "Thermal Damage"],
         visualMetaphor:
-          "Split comparison showing safe 20mA steady glow vs unsafe unrestricted current spike.",
+          "Alex asks Javi why the LED pulls too much current beside a 20mA vs 200+mA comparison.",
         modelVideoPrompt:
-          "Minimalist 2D stickman explaining a clean side-by-side chart comparing 20mA safe current and a red current spike.",
+          "Alex gestures curiously toward Javi beside a clean comparison chart of 20mA vs 200+mA.",
       },
       {
         id: "scene-led-3",
         order: 3,
-        title: "Enter the Series Resistor",
+        title: "Javi Explains the Series Resistor",
+        speaker: "primary",
+        speakerName: "Javi",
         narration:
-          "That's where the resistor comes in. Connected in series, it limits the current flowing through the LED and protects it.",
-        durationSec: 6.8,
+          "Great question, Alex! An LED has almost no resistance once it turns on, so current spikes fast unless a series resistor holds it back.",
+        durationSec: 7.5,
         visualType: "circuit_series_resistor",
         characterAction: "pointing",
         characterEmotion: "happy",
+        companionAction: "thinking",
+        companionEmotion: "focused",
         cameraMotion: "slow_push",
         transition: "fade",
         sfx: "click",
@@ -273,20 +314,24 @@ export function createLedTestProject(): Project {
         headline: "Wired in Series: Safe Current Loop",
         diagramLabels: ["5V Supply", "220Ω Resistor (Series)", "LED Glows Safely", "20 mA Flow"],
         visualMetaphor:
-          "Accurate series schematic: 5V supply -> 220Ω resistor in series -> LED glowing steady green with smooth electron dots.",
+          "Javi points to the 220-ohm resistor in series while Alex watches the LED glow steady green.",
         modelVideoPrompt:
-          "Clean technical stickman animation pointing to an accurate circuit schematic with a 5V battery connected in series through a 220-ohm resistor to a glowing green LED.",
+          "Javi points to a 220-ohm series resistor circuit while Alex nods attentively beside him.",
       },
       {
         id: "scene-led-4",
         order: 4,
-        title: "Water Pipe Restriction Analogy",
+        title: "Alex Connects the Water Pipe Analogy",
+        speaker: "companion",
+        speakerName: "Alex",
         narration:
-          "Think of the resistor like a narrow restriction in a water pipe. It controls the flow so nothing gets overwhelmed.",
-        durationSec: 6.5,
+          "Oh, I get it! So the resistor acts like pinching a water hose so the pressure doesn't blast the nozzle?",
+        durationSec: 6.2,
         visualType: "water_pipe_analogy",
-        characterAction: "holding_tool",
-        characterEmotion: "focused",
+        characterAction: "celebrating",
+        characterEmotion: "happy",
+        companionAction: "holding_tool",
+        companionEmotion: "excited",
         cameraMotion: "pan_right",
         transition: "slide",
         sfx: "whoosh",
@@ -294,20 +339,24 @@ export function createLedTestProject(): Project {
         headline: "Resistor = Flow Restriction",
         diagramLabels: ["High Pressure (Voltage)", "Narrow Pipe (Resistor)", "Controlled Flow (Current)"],
         visualMetaphor:
-          "Animated water pipe narrowing in the middle to calm rushing water into steady droplets.",
+          "Alex eagerly compares the resistor to a narrow pipe valve while Javi smiles approvingly.",
         modelVideoPrompt:
-          "Clean 2D vector diagram showing rushing blue water entering a narrowed pipe section labeled Resistor and exiting as a steady controlled stream.",
+          "Alex demonstrates the narrowed pipe analogy while Javi smiles approvingly beside the diagram.",
       },
       {
         id: "scene-led-5",
         order: 5,
         title: "Choosing the Right Resistor Value",
+        speaker: "primary",
+        speakerName: "Javi",
         narration:
-          "Don't just pick any resistor. Its value depends on your supply voltage, the LED's voltage drop, and the current you want.",
-        durationSec: 7.2,
+          "Spot on! You subtract the LED's two-volt drop from five volts and divide by twenty milliamps—which lands right at a safe 220-ohm resistor.",
+        durationSec: 8.0,
         visualType: "formula_board",
         characterAction: "writing_board",
         characterEmotion: "focused",
+        companionAction: "pointing",
+        companionEmotion: "surprised",
         cameraMotion: "slow_push",
         transition: "fade",
         sfx: "pop",
@@ -315,30 +364,34 @@ export function createLedTestProject(): Project {
         headline: "Ohm's Law for LEDs",
         diagramLabels: ["R = (Vs − Vf) / I", "(5V − 2V) / 0.02A = 150Ω", "Use 220Ω Standard"],
         visualMetaphor:
-          "Stickman writes Ohm's Law on a crisp board showing 5V supply minus 2V LED drop divided by 20mA.",
+          "Javi writes Ohm's Law on the board while Alex points at the 220-ohm answer.",
         modelVideoPrompt:
-          "Minimalist stickman writing R = (Vs - Vf) / I on a clean classroom board with 220 ohm highlighted.",
+          "Javi writes Ohm's Law on the classroom board while Alex reacts beside the 220-ohm result.",
       },
       {
         id: "scene-led-6",
         order: 6,
         title: "Key Takeaway & Call to Action",
+        speaker: "primary",
+        speakerName: "Javi",
         narration:
-          "One small component, a huge difference. Follow Javi for more practical electronics!",
-        durationSec: 5.0,
+          "One tiny resistor saves every LED. Follow Javi and Alex for more clear electronics breakdowns!",
+        durationSec: 5.5,
         visualType: "cta_card",
         characterAction: "waving",
         characterEmotion: "excited",
+        companionAction: "celebrating",
+        companionEmotion: "excited",
         cameraMotion: "slow_push",
         transition: "fade",
         sfx: "ding",
         sfxVolume: 0.65,
         headline: "One Resistor. Zero Burnouts.",
-        diagramLabels: ["Always Wire in Series", "Protect Every LED", "Follow Javi"],
+        diagramLabels: ["Always Wire in Series", "Protect Every LED", "Javi & Alex"],
         visualMetaphor:
-          "Stickman waves beside a glowing protected LED and clean follow call-to-action card.",
+          "Javi waves alongside celebrating Alex and a clean follow call-to-action card.",
         modelVideoPrompt:
-          "Friendly stickman waving beside a glowing LED icon and bold text 'One Small Component. Huge Difference.'",
+          "Javi and Alex wave happily together beside a glowing protected LED card.",
       },
     ],
   };

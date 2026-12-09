@@ -282,27 +282,14 @@ export function ShortsPreviewModal({
 
                 {readyDownload &&
                   readyDownload.filename === currentJob.outputFilename && (
-                    <>
-                      <a
-                        href={readyDownload.blobUrl}
-                        download={readyDownload.filename}
-                        className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-[#ecfdf5] border border-[#15803d] text-[#15803d] text-xs font-semibold hover:bg-[#dcfce7]"
-                      >
-                        <Download className="w-3.5 h-3.5" aria-hidden="true" />
-                        <span>Save MP4 Now</span>
-                      </a>
-                      {readyDownload.directUrl && (
-                        <a
-                          href={readyDownload.directUrl}
-                          download={readyDownload.filename}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="inline-flex items-center gap-1 px-2.5 py-2 rounded-lg border border-[#e3e4df] bg-white text-[#121316] text-xs font-medium hover:bg-[#f1f2ef]"
-                        >
-                          Direct Link
-                        </a>
-                      )}
-                    </>
+                    <a
+                      href={readyDownload.blobUrl}
+                      download={readyDownload.filename}
+                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-[#ecfdf5] border border-[#15803d] text-[#15803d] text-xs font-semibold hover:bg-[#dcfce7]"
+                    >
+                      <Download className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>Save MP4 Now</span>
+                    </a>
                   )}
               </div>
             </>

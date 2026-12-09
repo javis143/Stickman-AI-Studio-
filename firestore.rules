@@ -98,7 +98,8 @@ service cloud.firestore {
         ]) &&
         data.keys().hasOnly([
           'ownerId', 'videoNumber', 'day', 'slotOfDay', 'topic', 'description',
-          'fileSlug', 'outputFilename', 'status', 'attempts', 'lastError',
+          'fileSlug', 'outputFilename', 'companionId', 'companionName', 'targetDurationSec',
+          'status', 'attempts', 'lastError',
           'scriptTitle', 'hookSummary', 'researchSummary', 'scenes',
           'durationSec', 'width', 'height', 'fps', 'videoCodec', 'audioCodec',
           'fileSizeBytes', 'qaPassed', 'qaChecks', 'completedAt', 'approvedAt',
@@ -113,6 +114,9 @@ service cloud.firestore {
         data.description is string && data.description.size() >= 1 && data.description.size() <= 600 &&
         data.fileSlug is string && data.fileSlug.size() >= 1 && data.fileSlug.size() <= 120 &&
         data.outputFilename is string && data.outputFilename.size() >= 5 && data.outputFilename.size() <= 140 &&
+        isOptionalString(data, 'companionId', 64) &&
+        isOptionalString(data, 'companionName', 40) &&
+        isOptionalNumber(data, 'targetDurationSec') &&
         data.status is string && data.status in ['script_generated', 'scenes_generated', 'failed', 'ready_to_download', 'approved'] &&
         data.attempts is int && data.attempts >= 0 && data.attempts <= 500 &&
         isOptionalString(data, 'lastError', 500) &&
@@ -157,7 +161,7 @@ service cloud.firestore {
         ]) &&
         data.keys().hasOnly([
           'ownerId', 'id', 'name', 'topic', 'audience', 'mode', 'automationLevel',
-          'aspectRatio', 'resolution', 'fps', 'platform', 'visualStyle', 'characterId',
+          'aspectRatio', 'resolution', 'fps', 'platform', 'visualStyle', 'characterId', 'companionId',
           'ttsModel', 'voiceName', 'voiceDirection', 'musicMood', 'musicVolume',
           'captionStyle', 'captionsEnabled', 'scenes', 'captions', 'researchSummary',
           'renderStatus', 'lastRenderDurationSec', 'lastRenderWidth', 'lastRenderHeight',
@@ -179,6 +183,7 @@ service cloud.firestore {
         data.platform is string && data.platform.size() <= 40 &&
         data.visualStyle is string && data.visualStyle.size() <= 64 &&
         data.characterId is string && data.characterId.size() <= 128 &&
+        isOptionalString(data, 'companionId', 128) &&
         data.ttsModel is string && data.ttsModel.size() <= 64 &&
         data.voiceName is string && data.voiceName.size() <= 40 &&
         data.voiceDirection is string && data.voiceDirection.size() <= 300 &&
@@ -299,7 +304,8 @@ service cloud.firestore {
             // Action: Update/Regenerate unapproved video production metadata & QA
             (
               incoming().diff(existing()).affectedKeys().hasOnly([
-                'status', 'attempts', 'lastError', 'scriptTitle', 'hookSummary',
+                'status', 'companionId', 'companionName', 'targetDurationSec',
+                'attempts', 'lastError', 'scriptTitle', 'hookSummary',
                 'researchSummary', 'scenes', 'durationSec', 'width', 'height',
                 'fps', 'videoCodec', 'audioCodec', 'fileSizeBytes', 'qaPassed',
                 'qaChecks', 'completedAt', 'updatedAt'
@@ -328,7 +334,7 @@ service cloud.firestore {
           incoming().updatedAt == request.time &&
           incoming().diff(existing()).affectedKeys().hasOnly([
             'name', 'topic', 'audience', 'mode', 'automationLevel',
-            'aspectRatio', 'resolution', 'fps', 'platform', 'visualStyle', 'characterId',
+            'aspectRatio', 'resolution', 'fps', 'platform', 'visualStyle', 'characterId', 'companionId',
             'ttsModel', 'voiceName', 'voiceDirection', 'musicMood', 'musicVolume',
             'captionStyle', 'captionsEnabled', 'scenes', 'captions', 'researchSummary',
             'renderStatus', 'lastRenderDurationSec', 'lastRenderWidth', 'lastRenderHeight',
