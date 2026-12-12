@@ -1322,6 +1322,7 @@ export function StudioWorkspace({
               onClick={() =>
                 updateProjectWithSyncedCaptions({ mode: "code_engine" })
               }
+              title="Switch studio execution mode to Code Engine"
               className={`px-2.5 py-1 text-xs font-semibold rounded-md cursor-pointer ${
                 project.mode === "code_engine"
                   ? "bg-white text-slate-900 shadow-xs"
@@ -1335,6 +1336,7 @@ export function StudioWorkspace({
               onClick={() =>
                 updateProjectWithSyncedCaptions({ mode: "video_model" })
               }
+              title="Switch studio execution mode to AI Video Model"
               className={`px-2.5 py-1 text-xs font-semibold rounded-md cursor-pointer ${
                 project.mode === "video_model"
                   ? "bg-white text-slate-900 shadow-xs"
@@ -1349,6 +1351,7 @@ export function StudioWorkspace({
             type="button"
             onClick={handleGenerateAllVoices}
             disabled={isBatchVoicing || isRendering}
+            title="Synthesize voiceover audio for all unvoiced scenes in the project"
             className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-slate-800 bg-slate-100 hover:bg-slate-200 disabled:opacity-50 rounded-lg transition-colors cursor-pointer whitespace-nowrap"
           >
             {isBatchVoicing ? (
@@ -1368,6 +1371,7 @@ export function StudioWorkspace({
             type="button"
             onClick={() => handleRenderMp4(false)}
             disabled={isRendering || isBatchVoicing}
+            title="Render high-definition MP4 video with FFmpeg verification & QA report"
             className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 disabled:bg-blue-400 rounded-lg transition-colors cursor-pointer whitespace-nowrap"
           >
             {isRendering ? (
@@ -1396,6 +1400,7 @@ export function StudioWorkspace({
                   "header_mp4"
                 )
               }
+              title="Download rendered MP4 video file"
               className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 rounded-lg transition-colors cursor-pointer whitespace-nowrap"
             >
               <Download className="w-3.5 h-3.5" aria-hidden="true" />
@@ -1412,6 +1417,7 @@ export function StudioWorkspace({
                 isBatchVoicing ||
                 isDownloadingKey === "toolbar-mp4"
               }
+              title="Download rendered MP4 video file"
               className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 disabled:bg-slate-400 rounded-lg transition-colors cursor-pointer whitespace-nowrap"
             >
               {isDownloadingKey === "toolbar-mp4" ? (
@@ -1501,6 +1507,7 @@ export function StudioWorkspace({
               <button
                 type="button"
                 onClick={() => setAdvancedMode((v) => !v)}
+                title={advancedMode ? "Switch to simplified studio mode" : "Open advanced configuration controls"}
                 className="text-xs font-semibold text-slate-600 hover:text-slate-900 cursor-pointer"
               >
                 {advancedMode ? "Simple Mode" : "Advanced Controls"}
@@ -1528,6 +1535,7 @@ export function StudioWorkspace({
                   type="button"
                   onClick={togglePlayback}
                   disabled={isBufferingAudio}
+                  title={isPlaying ? "Pause preview playback" : "Play preview playback"}
                   aria-label={isPlaying ? "Pause preview" : "Play preview"}
                   className="inline-flex items-center justify-center w-10 h-10 rounded-lg bg-slate-900 text-white hover:bg-slate-800 disabled:bg-slate-400 cursor-pointer"
                 >
@@ -1542,6 +1550,7 @@ export function StudioWorkspace({
                 <button
                   type="button"
                   onClick={() => handleScrub(0)}
+                  title="Restart preview from beginning (0:00)"
                   aria-label="Restart preview"
                   className="inline-flex items-center justify-center w-10 h-10 rounded-lg border border-slate-200 text-slate-600 hover:text-slate-900 hover:bg-slate-50 cursor-pointer"
                 >
@@ -1634,6 +1643,7 @@ export function StudioWorkspace({
                         setSelectedSceneId(item.scene.id);
                         handleScrub(item.startSec + 0.05);
                       }}
+                      title={`Jump to Scene ${item.scene.order}: ${item.scene.title} (${item.durationSec.toFixed(1)}s)`}
                       style={{ width: `${pct}%`, minWidth: "96px" }}
                       className={`text-left px-2.5 py-2 rounded-lg border transition-colors cursor-pointer shrink-0 ${
                         isSel
@@ -1710,6 +1720,7 @@ export function StudioWorkspace({
                   key={tab.id}
                   type="button"
                   onClick={() => setInspectorTab(tab.id)}
+                  title={`Switch to ${tab.label} inspector panel`}
                   className={`py-3 text-xs font-semibold border-b-2 transition-colors cursor-pointer whitespace-nowrap ${
                     active
                       ? "border-blue-600 text-slate-900 bg-white"

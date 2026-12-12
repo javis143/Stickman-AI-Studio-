@@ -8,7 +8,7 @@ import {
   runVoiceAgent,
   runWithAiPool,
 } from "./agents.ts";
-import { buildMixedShortsWav } from "./shortsAudio.ts";
+import { buildMixedShortsWav, tightenWavTurnInPlace } from "./shortsAudio.ts";
 import {
   JAVI_HOST_VOICE_DIRECTION,
   getAdaptiveTargetDurationSec,
@@ -184,7 +184,7 @@ export async function runShortProductionJob(
       const minTargetWords = Math.max(78, targetWords - 12);
       const maxTargetWords = Math.min(156, targetWords + 12);
 
-      const storyboardPrompt = `Create a tight, engaging ${targetDurSec}-second vertical YouTube Short dual-host dialogue storyboard for JAVI Explains.
+      const storyboardPrompt = `Create a tight, high-retention ${targetDurSec}-second vertical YouTube Short dual-host dialogue storyboard for JAVI Explains.
 
 Topic #${videoNumber}: ${target.topic}
 Brief: ${target.description}
@@ -195,16 +195,17 @@ CHARACTERS ON SCREEN TOGETHER IN EVERY SCENE:
 1. "javi" (Javi — lead educator, confident, enthusiastic, explains core science & mechanics)
 2. "companion" (${companion.name} — ${companion.role}, curious learner who asks sharp beginner questions, voices common misconceptions, and reacts as ideas click)
 
-STRICT REQUIREMENTS:
-- Total spoken narration across ALL ${targetSceneCount} scenes combined MUST be ${minTargetWords} to ${maxTargetWords} words TOTAL (~${targetDurSec} seconds when spoken naturally at ~150 words/minute; stays strictly between 30 and 60 seconds).
-- Build ${targetSceneCount} crisp conversational scenes (~5 to 9 seconds each) mixing Javi and ${companion.name}:
-  * Scene 1 ("javi"): Punchy hook introducing the mystery or real-world problem.
-  * Scene 2 ("companion"): ${companion.name} asks a natural curious question or voices the classic beginner misconception (e.g., "Wait, why can't we just...?").
-  * Scene 3..${targetSceneCount - 2} (mostly "javi", optionally one more "companion" follow-up question in longer topics): Javi answers ${companion.name} directly, breaking down the core mechanism and a clear visual analogy.
-  * Second-to-last or middle scene ("companion" when appropriate): ${companion.name} connects the insight or asks a "so what happens if..." question.
-  * Final scene ("javi"): Crisp practical takeaway tying it all together.
+RETENTION & HUMAN SCRIPT RULES (APPLY STRICTLY):
+- Total spoken narration across ALL ${targetSceneCount} scenes combined MUST be ${minTargetWords} to ${maxTargetWords} words TOTAL (~${targetDurSec} seconds at ~155–165 words/minute; strictly 30–60s).
+- ONE idea per sentence (4 to 14 words per sentence). Vary short 4-word punchy reactions with clear 10–13-word explanations. Address the viewer as "you" (not "people" or "everyone").
+- HUMAN VOICE ONLY: NEVER use em-dashes (—), NEVER start with "Today we're talking about", "Let's dive in", or "Have you ever wondered". NEVER use AI filler words ("unlock", "seamless", "game-changer", "delve", "let's explore", "thanks for watching"). Speak like two smart friends at a workbench.
+- Build ${targetSceneCount} crisp conversational beats (~5 to 8 seconds each) alternating between Javi and ${companion.name}:
+  * Scene 1 ("javi" — 3-SECOND HOOK): Spoken line MUST be <= 12 words with the core topic/object in the FIRST 5 words (concrete consequence, misconception flip, or real-world stake). Set headline to a DISTINCT complementary 3–6 word on-screen hook (adds contrast; NEVER repeats the spoken sentence word-for-word).
+  * Scene 2 ("companion"): ${companion.name} immediately voices the exact misconception or blunt question the viewer is thinking ("Wait, why can't we just...?").
+  * Scene 3..${targetSceneCount - 2}: Javi answers ${companion.name} directly with the core physical mechanism + everyday visual analogy. Around the 45–60% mark (middle scene), include a sharp MID-VIDEO RE-HOOK ("Here's the part most people miss...", a surprising number, or a companion interruption) paired with a fresh visualType & sfx beat so viewers stay locked in.
+  * Final scene ("javi"): Crisp 1-sentence practical takeaway or subtle replay loop back to the opening stake. NEVER end with "thanks for watching" or generic "like and subscribe".
 - AT LEAST 2 scenes MUST have speaker: "companion" (${companion.name}), and AT LEAST 3 scenes MUST have speaker: "javi" (Javi). NEVER monologue the entire video with only Javi.
-- Every line should sound like natural two-person dialogue (e.g., Javi addressing ${companion.name}, ${companion.name} reacting warmly), beginner-friendly, technically accurate, and clear international English.
+- Keep visual changes crisp every scene (different visualType, cameraMotion, or diagramLabels focus). Every scene headline MUST be <= 6 words and punchy.
 - Visual types available:
   ${
     isLedTopic
@@ -288,7 +289,7 @@ STRICT REQUIREMENTS:
             contents: storyboardPrompt,
             config: {
               systemInstruction:
-                `You are JAVI Explains' lead educational animation director. Write crisp ${targetDurSec}-second dual-host dialogue scripts between Javi and ${companion.name}, verified for beginner clarity and technical accuracy. Return valid JSON.`,
+                `You are JAVI Explains' lead short-form scriptwriter and animation director. Write tight ${targetDurSec}-second dual-host dialogue between Javi and ${companion.name} with a <=12-word 3-second spoken hook, distinct <=6-word on-screen headlines, a mid-video re-hook, zero em-dashes or AI filler, and verified technical accuracy. Return valid JSON.`,
               responseMimeType: "application/json",
               responseSchema: storyboardSchema,
               ...(model === "gemini-4-hydrogen"
@@ -351,13 +352,27 @@ STRICT REQUIREMENTS:
           2.8,
           Math.min(11.0, Number(s.durationSec) || Number((targetDurSec / rawScenes.length).toFixed(1)))
         );
+        const cleanNarration = (s.narration || "")
+          .replace(/\s*—\s*/g, ", ")
+          .replace(/\s+--\s+/g, ", ")
+          .replace(/\s+/g, " ")
+          .trim();
+        const rawHeadline = (s.headline || s.title || target.topic)
+          .replace(/\s*—\s*/g, " · ")
+          .trim();
+        const headlineWords = rawHeadline.split(/\s+/).filter(Boolean);
+        const conciseHeadline =
+          headlineWords.length > 7
+            ? headlineWords.slice(0, 6).join(" ")
+            : rawHeadline;
+
         const item: ShortsScenePlan = {
           id: `short_${videoNumber}_s${idx + 1}`,
           order: idx + 1,
           title: (s.title || `Scene ${idx + 1}`).trim(),
           speaker,
           speakerName,
-          narration: (s.narration || "").trim(),
+          narration: cleanNarration,
           durationSec: dur,
           startSec: Number(cursor.toFixed(2)),
           endSec: Number((cursor + dur).toFixed(2)),
@@ -369,7 +384,7 @@ STRICT REQUIREMENTS:
           cameraMotion: (s.cameraMotion || "slow_push").trim(),
           transition: (s.transition || "fade").trim(),
           sfx: (s.sfx || "pop").trim(),
-          headline: (s.headline || s.title || target.topic).trim(),
+          headline: conciseHeadline,
           diagramLabels:
             Array.isArray(s.diagramLabels) && s.diagramLabels.length > 0
               ? s.diagramLabels.map((l) => String(l).trim()).filter(Boolean)
@@ -508,9 +523,13 @@ STRICT REQUIREMENTS:
           voiceName,
         });
 
+        const tightened = tightenWavTurnInPlace(voiceRes.audioUrl);
+        const exactSpeechSec = tightened?.durationSec ?? voiceRes.durationSeconds;
+        const exactEnvelope = tightened?.speechEnvelope ?? voiceRes.speechEnvelope;
+
         const dur = Math.max(
-          1.8,
-          Number((voiceRes.durationSeconds + 0.16).toFixed(2))
+          1.6,
+          Number((exactSpeechSec + 0.14).toFixed(2))
         );
         const startSec = Number(cursorSec.toFixed(2));
         cursorSec += dur;
@@ -520,11 +539,11 @@ STRICT REQUIREMENTS:
           speaker,
           speakerName,
           audioUrl: voiceRes.audioUrl,
-          audioDurationSec: voiceRes.durationSeconds,
+          audioDurationSec: exactSpeechSec,
           durationSec: dur,
           startSec,
           endSec: Number(cursorSec.toFixed(2)),
-          speechEnvelope: voiceRes.speechEnvelope,
+          speechEnvelope: exactEnvelope,
         };
       } else {
         const dur = Math.max(

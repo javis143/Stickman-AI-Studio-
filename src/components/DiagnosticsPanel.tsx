@@ -423,7 +423,7 @@ export function DiagnosticsPanel() {
               </div>
               <div className="mt-3 h-1.5 w-full bg-slate-100 rounded overflow-hidden">
                 <div
-                  className={`h-full transition-all ${
+                  className={`h-full transition-[width] ${
                     budgetUtilizationPct >= 90
                       ? "bg-amber-500"
                       : "bg-blue-600"

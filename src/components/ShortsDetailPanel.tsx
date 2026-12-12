@@ -111,7 +111,7 @@ export function ShortsDetailPanel({
       </div>
 
       {/* Body */}
-      <div className="p-4 sm:p-5 space-y-5 overflow-y-auto flex-1">
+      <div className="p-4 sm:p-5 space-y-5 overflow-y-auto studio-scroll flex-1">
         {/* 6-Stage Production Pipeline */}
         <WorkflowStepper
           status={job.status}
@@ -200,7 +200,7 @@ export function ShortsDetailPanel({
                     icon={<Download className="w-4 h-4" aria-hidden="true" />}
                     onClick={() => onDownloadMp4(job)}
                   >
-                    Download MP4 Video Alone
+                    Download MP4
                   </StudioButton>
 
                   {job.status === "ready_to_download" && (

@@ -7,9 +7,9 @@
 }
 
 :root {
-  --javi-canvas: #f7f7f5;
+  --javi-canvas: #f5f5f2;
   --javi-surface: #ffffff;
-  --javi-surface-subtle: #f1f2ef;
+  --javi-surface-subtle: #f0f1ed;
   --javi-paper: #faf8f2;
   --javi-border: #e3e4df;
   --javi-border-strong: #cdd0c8;
@@ -23,6 +23,17 @@
   --javi-danger-tint: #fef2f2;
   --javi-warning: #b45309;
   --javi-warning-tint: #fffbeb;
+
+  /* Screening stage (inspired by OpenHiggsfield cinema studio framing) */
+  --studio-stage: #0c0d0f;
+  --studio-stage-elevated: #141619;
+  --studio-stage-border: rgba(255, 255, 255, 0.1);
+  --studio-stage-ink: #edefef;
+  --studio-stage-muted: #9aa0a6;
+
+  /* Settled UI motion curves (no bounce/overshoot) */
+  --ease-ui: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --ease-enter: cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 @layer base {
@@ -45,6 +56,7 @@
   h3,
   .font-display {
     font-family: var(--font-display);
+    letter-spacing: -0.015em;
     text-wrap: balance;
   }
 }
@@ -55,6 +67,52 @@
 
 .pb-safe {
   padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
+}
+
+.studio-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: #d5d7d0 transparent;
+}
+
+.studio-scroll::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+
+.studio-scroll::-webkit-scrollbar-thumb {
+  background: #d5d7d0;
+  border-radius: 9999px;
+}
+
+.studio-scroll::-webkit-scrollbar-thumb:hover {
+  background: #b8bbb2;
+}
+
+.studio-scroll-dark {
+  scrollbar-width: thin;
+  scrollbar-color: #2c3036 transparent;
+}
+
+.studio-scroll-dark::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+
+.studio-scroll-dark::-webkit-scrollbar-thumb {
+  background: #2c3036;
+  border-radius: 9999px;
+}
+
+.queue-row-auto {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 60px;
+}
+
+@layer base {
+  :focus-visible {
+    outline: 2px solid var(--javi-accent);
+    outline-offset: 2px;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

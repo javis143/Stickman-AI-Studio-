@@ -16,7 +16,7 @@ import {
   ShieldCheck,
   Upload,
 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { useFirebaseAuth } from "../contexts/FirebaseContext";
 import { isFirestoreOfflineError } from "../lib/firebase";
 import {
@@ -48,6 +48,95 @@ import {
 } from "./ui/StudioPrimitives";
 
 type QueueFilter = "all" | "ready" | "pending" | "failed";
+
+const DOWNLOADED_SHORTS_STORAGE_KEY = "javi_shorts_downloaded_v1";
+
+interface PersistedDownloadedEntry {
+  key: string;
+  fileSizeBytes: number;
+  downloadedAt: string;
+}
+
+function getDownloadedRenderKey(
+  job: Pick<ShortsVideoJob, "completedAt" | "fileSizeBytes" | "outputFilename">,
+  overrideFileSizeBytes?: number | null
+): string {
+  const size = overrideFileSizeBytes ?? job.fileSizeBytes ?? 0;
+  return `${job.completedAt || ""}|${size}|${job.outputFilename}`;
+}
+
+function readDownloadedShortsMap(): Record<string, PersistedDownloadedEntry> {
+  if (typeof window === "undefined") return {};
+  try {
+    const raw = window.localStorage.getItem(DOWNLOADED_SHORTS_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as unknown;
+    return parsed && typeof parsed === "object"
+      ? (parsed as Record<string, PersistedDownloadedEntry>)
+      : {};
+  } catch {
+    return {};
+  }
+}
+
+function writeDownloadedShortsMap(
+  map: Record<string, PersistedDownloadedEntry>
+): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(
+      DOWNLOADED_SHORTS_STORAGE_KEY,
+      JSON.stringify(map)
+    );
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+function hasDownloadedShortRender(
+  job: Pick<
+    ShortsVideoJob,
+    "videoNumber" | "completedAt" | "fileSizeBytes" | "outputFilename"
+  >
+): boolean {
+  const map = readDownloadedShortsMap();
+  const entry = map[String(job.videoNumber)];
+  if (!entry) return false;
+  if (entry.key === getDownloadedRenderKey(job)) return true;
+  if (
+    typeof job.fileSizeBytes === "number" &&
+    job.fileSizeBytes > 0 &&
+    entry.fileSizeBytes === job.fileSizeBytes
+  ) {
+    return true;
+  }
+  return false;
+}
+
+function markShortRenderDownloaded(
+  job: Pick<
+    ShortsVideoJob,
+    "videoNumber" | "completedAt" | "fileSizeBytes" | "outputFilename"
+  >,
+  overrideFileSizeBytes?: number | null
+): void {
+  const map = readDownloadedShortsMap();
+  const fileSizeBytes = overrideFileSizeBytes ?? job.fileSizeBytes ?? 0;
+  map[String(job.videoNumber)] = {
+    key: getDownloadedRenderKey(job, fileSizeBytes),
+    fileSizeBytes,
+    downloadedAt: new Date().toISOString(),
+  };
+  writeDownloadedShortsMap(map);
+}
+
+function clearPersistedDownloadedShort(videoNumber: number): void {
+  const map = readDownloadedShortsMap();
+  if (String(videoNumber) in map) {
+    delete map[String(videoNumber)];
+    writeDownloadedShortsMap(map);
+  }
+}
 
 function computeNextScheduleSummary(data: ShortsDashboardState): {
   headline: string;
@@ -316,10 +405,22 @@ export function ShortsStudio() {
   );
 
   const prevJobsMap = useRef<Map<number, string>>(new Map());
+  const prevActiveJobRef = useRef<number | null>(null);
+  const sessionTriggeredJobsRef = useRef<Set<number>>(new Set());
   const autoDownloadedRef = useRef<Set<number>>(new Set());
   const handleDownloadMp4Ref = useRef<
     ((job: ShortsVideoJob, isAuto?: boolean) => Promise<void>) | null
   >(null);
+
+  const syncPrevJobsSnapshot = useCallback(
+    (dashboardState: ShortsDashboardState) => {
+      for (const job of dashboardState.jobs) {
+        prevJobsMap.current.set(job.videoNumber, job.status);
+      }
+      prevActiveJobRef.current = dashboardState.activeJobNumber;
+    },
+    []
+  );
 
   const fetchState = useCallback(
     async (quiet = false) => {
@@ -330,7 +431,8 @@ export function ShortsStudio() {
         const json = (await res.json()) as ShortsDashboardState;
         const enriched = await enrichStateWithVault(json);
 
-        // Detect jobs that just finished producing -> auto-download MP4
+        // Only auto-download jobs that actually transitioned from live production into ready_to_download
+        const activeRenderStatuses = new Set(["rendering", "quality_check"]);
         const inProgressStatuses = new Set([
           "queued",
           "script_generated",
@@ -341,18 +443,34 @@ export function ShortsStudio() {
         const newlyReadyJobs: ShortsVideoJob[] = [];
         for (const job of enriched.jobs) {
           const prevStatus = prevJobsMap.current.get(job.videoNumber);
+          const wasActivelyProducing =
+            (prevStatus && activeRenderStatuses.has(prevStatus)) ||
+            (prevStatus &&
+              inProgressStatuses.has(prevStatus) &&
+              (prevActiveJobRef.current === job.videoNumber ||
+                sessionTriggeredJobsRef.current.has(job.videoNumber)));
+
           if (
-            prevStatus &&
-            inProgressStatuses.has(prevStatus) &&
+            wasActivelyProducing &&
             job.status === "ready_to_download" &&
             job.mp4Url &&
-            !autoDownloadedRef.current.has(job.videoNumber)
+            !autoDownloadedRef.current.has(job.videoNumber) &&
+            !hasDownloadedShortRender(job)
           ) {
             autoDownloadedRef.current.add(job.videoNumber);
+            sessionTriggeredJobsRef.current.delete(job.videoNumber);
+            markShortRenderDownloaded(job);
             newlyReadyJobs.push(job);
+          } else if (
+            job.status === "ready_to_download" ||
+            job.status === "approved" ||
+            job.status === "failed"
+          ) {
+            sessionTriggeredJobsRef.current.delete(job.videoNumber);
           }
           prevJobsMap.current.set(job.videoNumber, job.status);
         }
+        prevActiveJobRef.current = enriched.activeJobNumber;
 
         setData(enriched);
         if (!quiet) {
@@ -467,6 +585,7 @@ export function ShortsStudio() {
 
         if (latestState) {
           const enriched = await enrichStateWithVault(latestState);
+          syncPrevJobsSnapshot(enriched);
           setData(enriched);
           setTimezoneDraft(enriched.schedule.timezone);
           setSlot1Draft(enriched.schedule.slot1Time);
@@ -524,7 +643,13 @@ export function ShortsStudio() {
         setCloudSyncing(false);
       }
     },
-    [authReady, user, enrichStateWithVault, syncCompletedJobsToFirestore]
+    [
+      authReady,
+      user,
+      enrichStateWithVault,
+      syncCompletedJobsToFirestore,
+      syncPrevJobsSnapshot,
+    ]
   );
 
   // Rehydrate server & local state from Firestore + IndexedDB Video Vault on boot / Google Sign-In
@@ -549,6 +674,8 @@ export function ShortsStudio() {
     setError(null);
     setNotice(null);
     autoDownloadedRef.current.delete(videoNumber);
+    clearPersistedDownloadedShort(videoNumber);
+    sessionTriggeredJobsRef.current.add(videoNumber);
     setSelectedVideoNum(videoNumber);
     setMutating(true);
     try {
@@ -564,6 +691,7 @@ export function ShortsStudio() {
         throw new Error(json.error || `Failed to start Video #${videoNumber}.`);
       }
       const enriched = await enrichStateWithVault(json);
+      syncPrevJobsSnapshot(enriched);
       setData(enriched);
       setNotice(
         `Started automated production for Video #${String(videoNumber).padStart(
@@ -605,6 +733,8 @@ export function ShortsStudio() {
     setError(null);
     setNotice(null);
     autoDownloadedRef.current.delete(videoNumber);
+    clearPersistedDownloadedShort(videoNumber);
+    sessionTriggeredJobsRef.current.add(videoNumber);
     setSelectedVideoNum(videoNumber);
     setMutating(true);
     try {
@@ -618,6 +748,7 @@ export function ShortsStudio() {
         throw new Error(json.error || `Failed to restore Video #${videoNumber} MP4.`);
       }
       const enriched = await enrichStateWithVault(json);
+      syncPrevJobsSnapshot(enriched);
       setData(enriched);
       setNotice(
         `Restoring MP4 for Video #${String(videoNumber).padStart(
@@ -652,6 +783,7 @@ export function ShortsStudio() {
       };
       if (!res.ok) throw new Error(json.error || "Approval failed.");
       const enriched = await enrichStateWithVault(json);
+      syncPrevJobsSnapshot(enriched);
       setData(enriched);
       if (user && user.emailVerified && Date.now() >= cloudOfflineUntilRef.current) {
         try {
@@ -705,6 +837,7 @@ export function ShortsStudio() {
       };
       if (!res.ok) throw new Error(json.error || "Schedule update failed.");
       const enriched = await enrichStateWithVault(json);
+      syncPrevJobsSnapshot(enriched);
       setData(enriched);
       if (user && user.emailVerified && Date.now() >= cloudOfflineUntilRef.current) {
         try {
@@ -757,6 +890,9 @@ export function ShortsStudio() {
         blobUrl: result.readyBlobUrl,
         directUrl: null,
       });
+
+      autoDownloadedRef.current.add(job.videoNumber);
+      markShortRenderDownloaded(job, result.fileSizeBytes);
 
       setNotice(
         isAuto
@@ -858,9 +994,11 @@ export function ShortsStudio() {
     return jobs.filter((j) => j.day === activeDay);
   }, [data]);
 
+  const deferredSearch = useDeferredValue(search);
+
   const filteredJobs = useMemo(() => {
     const jobs = data?.jobs || [];
-    const q = search.trim().toLowerCase();
+    const q = deferredSearch.trim().toLowerCase();
     return jobs.filter((job) => {
       if (filter === "ready") {
         if (job.status !== "ready_to_download" && job.status !== "approved") {
@@ -886,7 +1024,7 @@ export function ShortsStudio() {
         `day ${job.day}`.includes(q)
       );
     });
-  }, [data, filter, search]);
+  }, [data, filter, deferredSearch]);
 
   const selectedJob = useMemo(() => {
     if (!data) return null;
@@ -1050,14 +1188,14 @@ export function ShortsStudio() {
 
             {selectedJob?.mp4Url && (
               <StudioButton
-                variant="accent"
+                variant="secondary"
                 size="md"
                 loading={downloadingKey === selectedJob.outputFilename}
                 icon={<Download className="w-4 h-4" aria-hidden="true" />}
                 onClick={() => handleDownloadMp4(selectedJob)}
-                title="Download this single MP4 file alone"
+                title="Download this single MP4 file"
               >
-                Download #{String(selectedJob.videoNumber).padStart(2, "0")} (MP4 Alone)
+                Download #{String(selectedJob.videoNumber).padStart(2, "0")}
               </StudioButton>
             )}
 
@@ -1073,19 +1211,7 @@ export function ShortsStudio() {
                 );
               }}
             >
-              Preview Videos
-            </StudioButton>
-
-            <StudioButton
-              variant="ghost"
-              size="md"
-              disabled={stats.readyCount === 0}
-              loading={downloadingKey === "zip_bundle"}
-              icon={<Archive className="w-4 h-4" aria-hidden="true" />}
-              onClick={handleDownloadZip}
-              title="Download all completed videos bundled in a single ZIP archive"
-            >
-              All in ZIP ({stats.readyCount})
+              Preview
             </StudioButton>
 
             <StudioButton
@@ -1114,7 +1240,7 @@ export function ShortsStudio() {
           </div>
           <div className="h-2 w-full rounded-sm bg-[#f1f2ef] overflow-hidden">
             <div
-              className="h-full bg-[#15803d] transition-transform duration-300 origin-left"
+              className="h-full bg-[#15803d] transition-[width] duration-300"
               style={{ width: `${Math.max(stats.readyCount > 0 ? 2 : 0, stats.percentComplete)}%` }}
             />
           </div>
@@ -1200,6 +1326,17 @@ export function ShortsStudio() {
               >
                 Replace JAVI Image
               </StudioButton>
+              <StudioButton
+                variant="secondary"
+                size="md"
+                disabled={stats.readyCount === 0}
+                loading={downloadingKey === "zip_bundle"}
+                icon={<Archive className="w-4 h-4" aria-hidden="true" />}
+                onClick={handleDownloadZip}
+                title="Download all completed videos bundled in a single ZIP archive"
+              >
+                Export ZIP ({stats.readyCount})
+              </StudioButton>
               <input
                 ref={charUploadRef}
                 type="file"
@@ -1216,14 +1353,14 @@ export function ShortsStudio() {
         )}
 
         {/* Persistent Cloud Library & Browser Video Vault Sync Bar */}
-        <div className="pt-2 border-t border-[#e3e4df] flex flex-wrap items-center justify-between gap-3 text-xs">
-          <div className="flex flex-wrap items-center gap-3 text-[#4a4e57]">
-            <span className="inline-flex items-center gap-1.5 font-medium text-[#121316]">
+        <div className="pt-2.5 border-t border-[#e3e4df] flex flex-wrap items-center justify-between gap-3 text-xs">
+          <div className="flex flex-wrap items-center gap-2.5 text-[#4a4e57]">
+            <span className="inline-flex items-center gap-1.5 font-medium text-[#121316] font-mono tabular-nums">
               <HardDrive className="w-3.5 h-3.5 text-[#15803d]" aria-hidden="true" />
-              <span>Video Vault: {vaultSavedCount} MP4s saved on this device</span>
+              <span>Video Vault: {vaultSavedCount} local</span>
             </span>
             <span aria-hidden="true" className="text-[#cdd0c8]">
-              |
+              ·
             </span>
             <span className="inline-flex items-center gap-1.5">
               <Cloud
@@ -1235,14 +1372,14 @@ export function ShortsStudio() {
               {user ? (
                 <span>
                   {cloudSyncing
-                    ? "Syncing with Firestore..."
-                    : `Firestore Synced (${user.email || user.displayName}) · ${cloudSavedCount} videos persisted across sessions`}
+                    ? "Syncing Firestore..."
+                    : `Firestore synced (${user.email || user.displayName}) · ${cloudSavedCount} saved`}
                 </span>
               ) : (
                 <span>
                   {stats.readyCount > 0
-                    ? `${stats.readyCount} generated videos ready — sign in with Google to store them in Firestore across sessions & refreshes`
-                    : "Sign in with Google to persist all generated videos & schedules in Firestore across sessions"}
+                    ? `${stats.readyCount} ready · sign in with Google to back up to Firestore`
+                    : "Sign in with Google to sync schedules and scripts to Firestore"}
                 </span>
               )}
             </span>
@@ -1257,7 +1394,7 @@ export function ShortsStudio() {
                 icon={<RefreshCw className="w-3.5 h-3.5 text-[#15803d]" aria-hidden="true" />}
                 onClick={() => void runCloudHydrationAndSync(true)}
               >
-                Sync to Firestore
+                Sync Now
               </StudioButton>
             ) : (
               <StudioButton
@@ -1391,15 +1528,15 @@ export function ShortsStudio() {
         </div>
       </section>
 
-      {/* Today's Scheduled Pair */}
-      <section className="bg-white border border-[#e3e4df] rounded-xl p-4 sm:p-6 space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-2">
+      {/* Today's Scheduled Pair — Unified Split Surface (No Card-in-Card Nesting) */}
+      <section className="bg-white border border-[#e3e4df] rounded-xl overflow-hidden">
+        <div className="px-4 sm:px-6 py-4 border-b border-[#e3e4df] flex flex-wrap items-center justify-between gap-2">
           <div>
             <h2 className="text-base font-display font-semibold text-[#121316]">
               Today&apos;s Scheduled Pair · Day {todaysPair[0]?.day || 1} of 30
             </h2>
             <p className="text-xs text-[#6e737d]">
-              Two daily 9:16 videos assigned in strict numbered order.
+              Two daily 9:16 videos in numbered sequence.
             </p>
           </div>
           <StudioButton
@@ -1412,7 +1549,7 @@ export function ShortsStudio() {
           </StudioButton>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <div className="grid grid-cols-1 md:grid-cols-2 divide-y md:divide-y-0 md:divide-x divide-[#e3e4df]">
           {todaysPair.map((job) => {
             const slotTime =
               job.slotOfDay === 1
@@ -1423,7 +1560,7 @@ export function ShortsStudio() {
             return (
               <article
                 key={job.videoNumber}
-                className="border border-[#e3e4df] rounded-xl p-4 space-y-3 bg-[#fafaf8]"
+                className="p-4 sm:p-5 space-y-3 hover:bg-[#fafaf8]/60 transition-colors"
               >
                 <div className="flex items-start justify-between gap-3">
                   <div className="flex items-start gap-3 min-w-0">
@@ -1640,9 +1777,9 @@ export function ShortsStudio() {
                   type="search"
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
-                  placeholder="Search #01–60 or Day..."
+                  placeholder="Search #01–60 or Day…"
                   aria-label="Search videos"
-                  className="min-h-[40px] sm:min-h-[36px] w-full pl-9 pr-3 py-1.5 text-xs sm:text-sm border border-[#e3e4df] rounded-lg bg-[#fafaf8] focus:bg-white text-[#121316] focus:outline-none focus:ring-2 focus:ring-[#15803d]"
+                  className="min-h-[40px] sm:min-h-[36px] w-full pl-9 pr-3 py-1.5 text-xs sm:text-sm border border-[#e3e4df] rounded-lg bg-[#fafaf8] focus:bg-white text-[#121316] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#15803d]"
                 />
               </div>
             </div>
@@ -1670,7 +1807,7 @@ export function ShortsStudio() {
           ) : (
             <>
               {/* Desktop Compact Data Table (md+) */}
-              <div className="hidden md:block max-h-[720px] overflow-y-auto">
+              <div className="hidden md:block max-h-[720px] overflow-y-auto studio-scroll">
                 <table className="w-full text-left border-collapse">
                   <thead className="sticky top-0 z-10 bg-[#fafaf8] border-b border-[#e3e4df] text-[11px] font-semibold text-[#6e737d]">
                     <tr>
@@ -1695,7 +1832,7 @@ export function ShortsStudio() {
                         <tr
                           key={job.videoNumber}
                           onClick={() => openVideoInspector(job.videoNumber)}
-                          className={`cursor-pointer transition-colors ${
+                          className={`queue-row-auto cursor-pointer transition-colors ${
                             isSelected
                               ? "bg-[#ecfdf5]/60"
                               : "hover:bg-[#fafaf8]"
@@ -1796,7 +1933,7 @@ export function ShortsStudio() {
                     <div
                       key={job.videoNumber}
                       onClick={() => openVideoInspector(job.videoNumber)}
-                      className={`p-3.5 space-y-2.5 cursor-pointer transition-colors ${
+                      className={`queue-row-auto p-3.5 space-y-2.5 cursor-pointer transition-colors ${
                         isSelected ? "bg-[#ecfdf5]/50" : "active:bg-[#fafaf8]"
                       }`}
                     >

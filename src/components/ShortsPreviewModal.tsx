@@ -12,7 +12,7 @@ import type { ShortsScheduleConfig, ShortsVideoJob } from "../types/studio";
 import { formatBytes } from "./ShortsDetailPanel";
 import { ShortsPreviewPlayer } from "./ShortsPreviewPlayer";
 import { ShortsSocialMetadataCard } from "./ShortsSocialMetadataCard";
-import { ShortsStatusIndicator, StudioButton } from "./ui/StudioPrimitives";
+import { StudioButton } from "./ui/StudioPrimitives";
 
 interface ShortsPreviewModalProps {
   open: boolean;
@@ -90,48 +90,53 @@ export function ShortsPreviewModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-2 sm:p-4 backdrop-blur-xs"
+      className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-2 sm:p-4 backdrop-blur-sm"
       role="dialog"
       aria-modal="true"
       aria-label={`Preview Video #${currentJob.videoNumber}: ${currentJob.topic}`}
       onClick={onClose}
     >
       <div
-        className="w-full max-w-4xl max-h-[95vh] bg-[#f7f7f5] rounded-2xl border border-[#e3e4df] shadow-2xl flex flex-col overflow-hidden animate-in fade-in zoom-in-95 duration-150"
+        className="w-full max-w-4xl max-h-[95vh] bg-[#f5f5f2] rounded-2xl border border-[#2a2d33] shadow-2xl flex flex-col overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
-        {/* Top Header Bar */}
-        <div className="p-3.5 sm:p-4 border-b border-[#e3e4df] bg-white flex items-center justify-between gap-3 shrink-0">
+        {/* Dark Cinema Top Header Bar */}
+        <div className="px-4 py-3 border-b border-white/10 bg-[#0c0d0f] text-[#edefef] flex items-center justify-between gap-3 shrink-0">
           <div className="min-w-0 flex items-center gap-3">
-            <span className="font-mono text-xs font-bold px-2 py-0.5 rounded bg-[#f1f2ef] text-[#121316]">
+            <span className="font-mono tabular-nums text-xs font-semibold text-[#9aa0a6] shrink-0">
               #{String(currentJob.videoNumber).padStart(2, "0")} / 60
             </span>
+            <span aria-hidden="true" className="text-white/20">
+              /
+            </span>
             <div className="min-w-0">
-              <h2 className="text-sm sm:text-base font-display font-semibold text-[#121316] truncate">
+              <h2 className="text-sm sm:text-base font-display font-semibold text-[#edefef] truncate">
                 {currentJob.topic}
               </h2>
-              <div className="text-[11px] text-[#6e737d] font-mono tabular-nums flex items-center gap-2">
+              <div className="text-[11px] text-[#9aa0a6] font-mono tabular-nums flex items-center gap-2">
                 <span>Day {currentJob.day} · Slot {currentJob.slotOfDay}</span>
                 <span aria-hidden="true">·</span>
-                <ShortsStatusIndicator
-                  status={currentJob.status}
-                  isActiveNow={isActiveNow}
-                  compact
-                />
+                <span className="text-[#d1d5db] font-sans">
+                  {currentJob.status === "approved"
+                    ? "Approved"
+                    : currentJob.status === "ready_to_download"
+                    ? "Ready"
+                    : currentJob.status.replace(/_/g, " ")}
+                </span>
               </div>
             </div>
           </div>
 
-          <div className="flex items-center gap-1.5 shrink-0">
+          <div className="flex items-center gap-2 shrink-0">
             {renderedJobs.length > 0 && (
-              <div className="hidden sm:inline-flex items-center gap-1 mr-2 p-0.5 rounded-lg bg-[#f1f2ef] text-xs font-medium text-[#6e737d]">
+              <div className="hidden sm:inline-flex items-center gap-1 mr-1 p-0.5 rounded-lg bg-[#141619] border border-white/10 text-xs font-medium text-[#9aa0a6]">
                 <button
                   type="button"
                   onClick={() => onToggleOnlyRendered(true)}
-                  className={`px-2 py-1 rounded-md transition-colors cursor-pointer ${
+                  className={`px-2.5 py-1 rounded-md transition-colors cursor-pointer ${
                     onlyRendered
-                      ? "bg-white text-[#121316] shadow-xs"
-                      : "hover:text-[#121316]"
+                      ? "bg-[#22262b] text-white"
+                      : "hover:text-white"
                   }`}
                 >
                   Rendered ({renderedJobs.length})
@@ -139,10 +144,10 @@ export function ShortsPreviewModal({
                 <button
                   type="button"
                   onClick={() => onToggleOnlyRendered(false)}
-                  className={`px-2 py-1 rounded-md transition-colors cursor-pointer ${
+                  className={`px-2.5 py-1 rounded-md transition-colors cursor-pointer ${
                     !onlyRendered
-                      ? "bg-white text-[#121316] shadow-xs"
-                      : "hover:text-[#121316]"
+                      ? "bg-[#22262b] text-white"
+                      : "hover:text-white"
                   }`}
                 >
                   All 60
@@ -153,7 +158,7 @@ export function ShortsPreviewModal({
             <button
               type="button"
               onClick={onClose}
-              className="min-h-[34px] min-w-[34px] inline-flex items-center justify-center rounded-lg hover:bg-[#f1f2ef] text-[#6e737d] hover:text-[#121316] cursor-pointer"
+              className="min-h-[34px] min-w-[34px] inline-flex items-center justify-center rounded-lg hover:bg-white/10 text-[#9aa0a6] hover:text-white transition-colors cursor-pointer"
               aria-label="Close Preview"
             >
               <X className="w-5 h-5" aria-hidden="true" />
@@ -162,7 +167,7 @@ export function ShortsPreviewModal({
         </div>
 
         {/* Carousel Prev / Next Controls */}
-        <div className="px-4 py-2 border-b border-[#e3e4df] bg-[#fafaf8] flex items-center justify-between gap-2 text-xs font-mono text-[#6e737d] shrink-0">
+        <div className="px-4 py-2 border-b border-[#e3e4df] bg-white flex items-center justify-between gap-2 text-xs font-mono tabular-nums text-[#6e737d] shrink-0">
           <span>
             {currentIdx + 1} of {pool.length} ({onlyRendered ? "Rendered MP4s" : "All 60 Shorts"})
           </span>
@@ -195,7 +200,7 @@ export function ShortsPreviewModal({
         </div>
 
         {/* Center Preview Viewport + Social Metadata (Side-by-side on desktop, stacked on mobile) */}
-        <div className="p-4 sm:p-6 overflow-y-auto flex-1">
+        <div className="p-4 sm:p-6 overflow-y-auto studio-scroll flex-1">
           <div className="max-w-4xl mx-auto grid grid-cols-1 md:grid-cols-12 gap-6 items-start">
             {/* Left: 9:16 Preview Player */}
             <div className="md:col-span-5 flex flex-col items-center justify-start gap-3">
@@ -208,7 +213,7 @@ export function ShortsPreviewModal({
               </div>
 
               {currentJob.mp4Url && (
-                <div className="w-full text-center space-y-1 pt-1">
+                <div className="w-full text-center space-y-0.5 pt-1">
                   <button
                     type="button"
                     disabled={downloadingKey === currentJob.outputFilename}
@@ -216,16 +221,16 @@ export function ShortsPreviewModal({
                     className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#15803d] hover:underline cursor-pointer bg-transparent border-0"
                   >
                     <Download className="w-3.5 h-3.5" aria-hidden="true" />
-                    <span>Download this video file alone (.mp4)</span>
+                    <span>Download MP4 file</span>
                   </button>
                   <p className="text-[11px] text-[#6e737d]">
-                    Single MP4 file · No ZIP archive
+                    Single MP4 · {formatBytes(currentJob.fileSizeBytes)}
                   </p>
                 </div>
               )}
             </div>
 
-            {/* Right: Social & Publishing Copy Card (Title, Description, Hashtags) */}
+            {/* Right: Social & Publishing Copy Card */}
             <div className="md:col-span-7 space-y-4">
               <ShortsSocialMetadataCard
                 job={currentJob}

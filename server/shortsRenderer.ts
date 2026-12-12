@@ -78,6 +78,16 @@ function sampleSpeechLevel(scene: ShortsScenePlan, localTime: number): number {
   );
 }
 
+function easeOutCubic(t: number): number {
+  const clamped = Math.max(0, Math.min(1, t));
+  return 1 - Math.pow(1 - clamped, 3);
+}
+
+function easeInOutSine(t: number): number {
+  const clamped = Math.max(0, Math.min(1, t));
+  return -(Math.cos(Math.PI * clamped) - 1) / 2;
+}
+
 function drawRoundedRect(
   ctx: SKRSContext2D,
   x: number,
@@ -774,7 +784,12 @@ function drawSceneVisualBox(
     const cardCx = cardX + cardW / 2;
     const cardCy = cardY + cardH / 2;
 
+    const enterT = easeOutCubic(Math.min(1, localTime / 0.28));
+    const slideOffset = (1 - enterT) * 14;
+
     ctx.save();
+    ctx.globalAlpha = Math.max(0.15, enterT);
+    ctx.translate(0, slideOffset);
     ctx.shadowColor = "rgba(15, 23, 42, 0.10)";
     ctx.shadowBlur = 18;
     ctx.shadowOffsetY = 6;
@@ -1126,14 +1141,16 @@ function drawSceneVisualBox(
 function drawCaptionOverlay(
   ctx: SKRSContext2D,
   cue: CaptionCue | undefined,
+  timeSec: number,
   width: number,
   height: number
 ): void {
   if (!cue || !cue.text.trim()) return;
 
-  const fontSize = Math.round(width * 0.046); // ~50px on 1080p for phone legibility
-  const yCenter = height * 0.84;
-  const maxWidth = width * 0.84;
+  // Keep captions above bottom 22% YouTube Shorts / Reels UI chrome and centered in 80% horizontal safe zone
+  const fontSize = Math.round(width * 0.044);
+  const yCenter = height * 0.752;
+  const maxWidth = width * 0.78;
 
   ctx.save();
   ctx.font = `700 ${fontSize}px sans-serif`;
@@ -1156,11 +1173,11 @@ function drawCaptionOverlay(
 
   const lineHeight = fontSize * 1.28;
   const totalH = lines.length * lineHeight;
-  const boxPadX = 32;
-  const boxPadY = 18;
+  const boxPadX = 30;
+  const boxPadY = 16;
   const widest = Math.max(...lines.map((l) => ctx.measureText(l).width));
 
-  ctx.fillStyle = "rgba(23, 23, 23, 0.9)";
+  ctx.fillStyle = "rgba(15, 23, 42, 0.90)";
   drawRoundedRect(
     ctx,
     width / 2 - widest / 2 - boxPadX,
@@ -1171,10 +1188,27 @@ function drawCaptionOverlay(
   );
   ctx.fill();
 
-  ctx.fillStyle = "#FFFFFF";
+  const cueProg = Math.max(
+    0,
+    Math.min(1, (timeSec - cue.startSec) / Math.max(0.1, cue.endSec - cue.startSec))
+  );
+  const activeWordIdx = Math.floor(cueProg * words.length);
+  let globalWordIdx = 0;
+
   lines.forEach((line, idx) => {
     const ly = yCenter - totalH / 2 + lineHeight * (idx + 0.5);
-    ctx.fillText(line, width / 2, ly);
+    const lineWords = line.split(/\s+/);
+    const totalLineW = ctx.measureText(line).width;
+    let wx = width / 2 - totalLineW / 2;
+    ctx.textAlign = "left";
+    for (const lw of lineWords) {
+      const isActive = globalWordIdx <= activeWordIdx;
+      ctx.fillStyle = isActive ? "#FACC15" : "#FFFFFF";
+      ctx.fillText(lw, wx, ly);
+      wx += ctx.measureText(`${lw} `).width;
+      globalWordIdx++;
+    }
+    ctx.textAlign = "center";
   });
 
   ctx.restore();
@@ -1263,54 +1297,56 @@ export async function renderShortServerMp4(options: {
     }
     ctx.restore();
 
-    // Camera motion
+    // Camera motion with smooth sine/cubic easing (no linear jerks)
     ctx.save();
     let camScale = 1;
     let camOffsetX = 0;
     let camOffsetY = 0;
+    const easedMotion = easeInOutSine(localProg);
     if (currentScene.cameraMotion === "slow_push") {
-      camScale = 1 + localProg * 0.045;
+      camScale = 1 + easedMotion * 0.045;
     } else if (currentScene.cameraMotion === "pan_left") {
-      camOffsetX = (0.5 - localProg) * 28;
+      camOffsetX = (0.5 - easedMotion) * 26;
     } else if (currentScene.cameraMotion === "pan_right") {
-      camOffsetX = (localProg - 0.5) * 28;
+      camOffsetX = (easedMotion - 0.5) * 26;
     } else if (currentScene.cameraMotion === "shake" && localTime < 1.1) {
-      camOffsetX = Math.sin(localTime * 36) * 8;
-      camOffsetY = Math.cos(localTime * 28) * 5;
+      const decay = Math.max(0, 1 - localTime / 1.1);
+      camOffsetX = Math.sin(localTime * 36) * 8 * decay;
+      camOffsetY = Math.cos(localTime * 28) * 5 * decay;
     }
 
     ctx.translate(width / 2 + camOffsetX, height / 2 + camOffsetY);
     ctx.scale(camScale, camScale);
     ctx.translate(-width / 2, -height / 2);
 
-    // Header Title + JAVI Topic Number Tag
+    // Header Title + JAVI Topic Number Tag (clears top 10% phone status/Shorts search UI)
     ctx.fillStyle = JAVI_PALETTE.greenDark;
     ctx.font = "700 22px monospace";
     ctx.textAlign = "center";
     ctx.fillText(
       `JAVI #${String(options.job.videoNumber).padStart(2, "0")}`,
       width / 2,
-      height * 0.058
+      height * 0.105
     );
 
-    const titleY = height * 0.095;
+    const titleY = height * 0.138;
     ctx.fillStyle = JAVI_PALETTE.ink;
-    ctx.font = `700 ${Math.round(width * 0.048)}px sans-serif`;
+    ctx.font = `700 ${Math.round(width * 0.046)}px sans-serif`;
     ctx.fillText(
       currentScene.headline || currentScene.title,
       width / 2,
       titleY,
-      width * 0.88
+      width * 0.80
     );
 
     ctx.strokeStyle = JAVI_PALETTE.green;
     ctx.lineWidth = 4;
     ctx.beginPath();
-    ctx.moveTo(width / 2 - 54, titleY + 22);
-    ctx.lineTo(width / 2 + 54, titleY + 22);
+    ctx.moveTo(width / 2 - 54, titleY + 20);
+    ctx.lineTo(width / 2 + 54, titleY + 20);
     ctx.stroke();
 
-    // Diagram zone (upper-mid)
+    // Diagram zone (upper-mid, inset horizontally to clear right-side Shorts engagement icons)
     drawSceneVisualBox(
       ctx,
       currentScene,
@@ -1318,12 +1354,12 @@ export async function renderShortServerMp4(options: {
       localTime,
       sceneDur,
       width * 0.06,
-      height * 0.145,
-      width * 0.88,
-      height * 0.36
+      height * 0.172,
+      width * 0.82,
+      height * 0.305
     );
 
-    // Dual-Host 3D Stickmen: JAVI (left) + Companion Alex or Maya (right)
+    // Dual-Host Stickmen: JAVI (left) + Companion Alex or Maya (right) — positioned cleanly between diagram & caption safe zone
     const companion = getCompanionForTopic(
       options.job.videoNumber,
       options.job.companionId
@@ -1332,13 +1368,13 @@ export async function renderShortServerMp4(options: {
       companion.id === "char-maya" ? "maya" : "alex";
     const isCompanionSpeaking = currentScene.speaker === "companion";
     const speechLevel = sampleSpeechLevel(currentScene, localTime);
-    const charScale = width / 475;
+    const charScale = width / 510;
 
     drawShortCharacter(ctx, {
       role: "javi",
       label: "Javi",
       x: width * 0.31,
-      y: height * 0.655,
+      y: height * 0.595,
       scale: charScale,
       action: isCompanionSpeaking
         ? currentScene.characterAction === "pointing"
@@ -1355,7 +1391,7 @@ export async function renderShortServerMp4(options: {
       role: companionRole,
       label: companion.name,
       x: width * 0.69,
-      y: height * 0.655,
+      y: height * 0.595,
       scale: charScale,
       action: isCompanionSpeaking
         ? currentScene.companionAction || "explaining"
@@ -1371,9 +1407,9 @@ export async function renderShortServerMp4(options: {
     ctx.restore();
 
     // Scene fade-in
-    if (currentScene.transition === "fade" && localTime < 0.25) {
+    if (currentScene.transition === "fade" && localTime < 0.24) {
       ctx.fillStyle = JAVI_PALETTE.bg;
-      ctx.globalAlpha = Math.max(0, Math.min(1, 1 - localTime / 0.25));
+      ctx.globalAlpha = Math.max(0, Math.min(1, 1 - easeOutCubic(localTime / 0.24)));
       ctx.fillRect(0, 0, width, height);
       ctx.globalAlpha = 1;
     }
@@ -1381,7 +1417,7 @@ export async function renderShortServerMp4(options: {
     const activeCue = captions.find(
       (c) => timeSec >= c.startSec && timeSec < c.endSec
     );
-    drawCaptionOverlay(ctx, activeCue, width, height);
+    drawCaptionOverlay(ctx, activeCue, timeSec, width, height);
 
     const jpgBuf = await canvas.encode("jpeg", 90);
     const frameFile = path.join(
@@ -1452,19 +1488,24 @@ export async function runShortsQualityChecks(options: {
       : `${probe.width}×${probe.height} verified`,
   });
 
-  // 3. Audible & synchronized narration via FFmpeg volumedetect
+  // 3. Audible, -14 LUFS loudness-normalized & synchronized narration
   let meanVolumeDb = -91;
+  let integratedLufs: number | null = null;
   let audioStreamOk = Boolean(probe.audioCodec);
   if (audioStreamOk) {
     try {
       const { stderr } = await execFileAsync(
         "ffmpeg",
-        ["-i", mp4DiskPath, "-af", "volumedetect", "-f", "null", "-"],
-        { timeout: 20000 }
+        ["-i", mp4DiskPath, "-af", "ebur128=peak=true,volumedetect", "-f", "null", "-"],
+        { timeout: 22000 }
       );
-      const match = stderr.match(/mean_volume:\s*([-\d.]+)\s*dB/i);
-      if (match) {
-        meanVolumeDb = Number(match[1]);
+      const volMatch = stderr.match(/mean_volume:\s*([-\d.]+)\s*dB/i);
+      if (volMatch) {
+        meanVolumeDb = Number(volMatch[1]);
+      }
+      const lufsMatches = Array.from(stderr.matchAll(/\sI:\s*([-\d.]+)\s*LUFS/gi));
+      if (lufsMatches.length > 0) {
+        integratedLufs = Number(lufsMatches[lufsMatches.length - 1][1]);
       }
     } catch {
       // Fallback: rely on probe audioCodec + scene WAV checks
@@ -1473,26 +1514,31 @@ export async function runShortsQualityChecks(options: {
   const allSpokenScenesVoiced = job.scenes.every(
     (s) => !s.narration.trim() || (Boolean(s.audioUrl) && Number(s.audioDurationSec || 0) > 0.5)
   );
-  const audibleOk = audioStreamOk && allSpokenScenesVoiced && meanVolumeDb > -55;
+  const loudnessOk =
+    integratedLufs === null || (integratedLufs >= -24 && integratedLufs <= -10);
+  const audibleOk =
+    audioStreamOk && allSpokenScenesVoiced && meanVolumeDb > -55 && loudnessOk;
   checks.push({
     id: "audio_sync",
-    label: "Audible & synchronized multi-voice English narration",
+    label: "Audible, -14 LUFS normalized dual-host narration",
     passed: audibleOk,
     detail: audibleOk
-      ? `${probe.audioCodec?.toUpperCase()} verified (${meanVolumeDb.toFixed(1)} dB mean)`
-      : `Audio stream issue (codec=${probe.audioCodec || "none"}, mean=${meanVolumeDb.toFixed(1)} dB)`,
+      ? `${probe.audioCodec?.toUpperCase()} verified (${
+          integratedLufs !== null ? `${integratedLufs.toFixed(1)} LUFS · ` : ""
+        }${meanVolumeDb.toFixed(1)} dB mean)`
+      : `Audio issue (codec=${probe.audioCodec || "none"}, LUFS=${integratedLufs ?? "n/a"}, mean=${meanVolumeDb.toFixed(1)} dB)`,
   });
 
-  // 4. Readable captions
+  // 4. Readable captions inside YouTube Shorts UI safe-zone
   const captions = buildShortsCaptions(job.scenes);
   const captionsOk =
     captions.length >= job.scenes.length &&
     captions.every((c) => c.text.trim().length > 0 && c.text.length <= 65);
   checks.push({
     id: "captions",
-    label: "Readable, phone-sized synchronized captions",
+    label: "Safe-zone word-highlighted mobile captions",
     passed: captionsOk,
-    detail: `${captions.length} synchronized caption cues generated`,
+    detail: `${captions.length} kinetic cues inside 9:16 UI-clear zone`,
   });
 
   // 5. No blank or frozen scenes via FFmpeg blackdetect

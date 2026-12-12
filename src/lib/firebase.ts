@@ -113,11 +113,12 @@ export function handleFirestoreError(
     path,
   };
   if (isFirestoreOfflineError(error)) {
-    console.warn("Firestore offline/unreachable: ", JSON.stringify(errInfo));
+    console.warn("Firestore offline/unreachable: ", errInfo.error);
+    throw new Error(`Firestore offline: ${errInfo.error}`);
   } else {
     console.error("Firestore Error: ", JSON.stringify(errInfo));
+    throw new Error(JSON.stringify(errInfo));
   }
-  throw new Error(JSON.stringify(errInfo));
 }
 
 async function testConnection() {

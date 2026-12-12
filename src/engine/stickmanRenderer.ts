@@ -123,6 +123,16 @@ export function buildSceneTimeline(scenes: Scene[]): SceneTimelineEntry[] {
   });
 }
 
+function easeOutCubic(t: number): number {
+  const clamped = Math.max(0, Math.min(1, t));
+  return 1 - Math.pow(1 - clamped, 3);
+}
+
+function easeInOutSine(t: number): number {
+  const clamped = Math.max(0, Math.min(1, t));
+  return -(Math.cos(Math.PI * clamped) - 1) / 2;
+}
+
 function drawRoundedRect(
   ctx: CanvasRenderingContext2D,
   x: number,
@@ -899,11 +909,13 @@ function drawSceneVisuals(
     const cardY = boxY + pad;
     const cardW = boxW - pad * 2;
     const cardH = boxH - pad * 2;
-    const enterAlpha = Math.min(1, localTime * 3.2);
-    const pulseScale = 1 + Math.sin(localTime * 1.4) * 0.012;
+    const enterT = easeOutCubic(Math.min(1, localTime / 0.28));
+    const slideOffset = (1 - enterT) * 10;
+    const pulseScale = 1 + Math.sin(localTime * 1.4) * 0.01;
 
     ctx.save();
-    ctx.globalAlpha = enterAlpha;
+    ctx.globalAlpha = Math.max(0.15, enterT);
+    ctx.translate(0, slideOffset);
     ctx.fillStyle = "#FFFFFF";
     ctx.strokeStyle = style.accent;
     ctx.lineWidth = 3;
@@ -1273,10 +1285,11 @@ function drawCaptionOverlay(
 
   const isPortrait = height > width;
   const fontSize = isPortrait
-    ? Math.round(width * 0.045)
+    ? Math.round(width * 0.044)
     : Math.round(height * 0.048);
-  const yCenter = isPortrait ? height * 0.84 : height * 0.88;
-  const maxWidth = width * 0.84;
+  // Keep 9:16 captions cleanly above the bottom 22% YouTube Shorts / Reels UI chrome
+  const yCenter = isPortrait ? height * 0.752 : height * 0.88;
+  const maxWidth = isPortrait ? width * 0.78 : width * 0.84;
 
   ctx.save();
   ctx.font = `700 ${fontSize}px 'Outfit', 'Plus Jakarta Sans', sans-serif`;
@@ -1408,20 +1421,22 @@ export function renderProjectFrame(
   }
   ctx.restore();
 
-  // Camera transform
+  // Camera transform with smooth sine easing
   ctx.save();
   let camScale = 1;
   let camOffsetX = 0;
   let camOffsetY = 0;
+  const easedMotion = easeInOutSine(localProgress);
   if (scene.cameraMotion === "slow_push") {
-    camScale = 1 + localProgress * 0.05;
+    camScale = 1 + easedMotion * 0.048;
   } else if (scene.cameraMotion === "pan_left") {
-    camOffsetX = (0.5 - localProgress) * 24;
+    camOffsetX = (0.5 - easedMotion) * 24;
   } else if (scene.cameraMotion === "pan_right") {
-    camOffsetX = (localProgress - 0.5) * 24;
+    camOffsetX = (easedMotion - 0.5) * 24;
   } else if (scene.cameraMotion === "shake" && localTime < 1.2) {
-    camOffsetX = Math.sin(localTime * 36) * 6;
-    camOffsetY = Math.cos(localTime * 28) * 4;
+    const decay = Math.max(0, 1 - localTime / 1.2);
+    camOffsetX = Math.sin(localTime * 36) * 6 * decay;
+    camOffsetY = Math.cos(localTime * 28) * 4 * decay;
   }
 
   ctx.translate(width / 2 + camOffsetX, height / 2 + camOffsetY);
@@ -1430,14 +1445,19 @@ export function renderProjectFrame(
 
   const isPortrait = height > width;
 
-  // Headline banner
-  const titleY = isPortrait ? height * 0.09 : height * 0.1;
+  // Headline banner (portrait clears top Shorts/Reels UI)
+  const titleY = isPortrait ? height * 0.135 : height * 0.1;
   ctx.fillStyle = style.ink;
   ctx.font = `700 ${Math.round(
-    Math.min(width, height) * 0.048
+    Math.min(width, height) * (isPortrait ? 0.046 : 0.048)
   )}px 'Outfit', sans-serif`;
   ctx.textAlign = "center";
-  ctx.fillText(scene.headline || scene.title, width / 2, titleY, width * 0.88);
+  ctx.fillText(
+    scene.headline || scene.title,
+    width / 2,
+    titleY,
+    isPortrait ? width * 0.8 : width * 0.88
+  );
 
   // Subtle divider line
   ctx.strokeStyle = style.accent;
@@ -1460,11 +1480,11 @@ export function renderProjectFrame(
     scene.companionEmotion || (isCompanionSpeaking ? "confused" : "focused");
 
   if (isPortrait) {
-    // 9:16 Vertical Composition: Diagram upper-mid, Dual-Host Stickmen side-by-side lower-mid
+    // 9:16 Safe-Zone Composition: Diagram upper-mid, Dual-Host Stickmen side-by-side above caption safe zone
     const diagX = width * 0.06;
-    const diagY = height * 0.15;
-    const diagW = width * 0.88;
-    const diagH = height * 0.36;
+    const diagY = height * 0.172;
+    const diagW = width * 0.82;
+    const diagH = height * 0.305;
 
     drawSceneVisuals(
       ctx,
@@ -1478,12 +1498,12 @@ export function renderProjectFrame(
       diagH
     );
 
-    const charScale = Math.min(width, height) / 485;
+    const charScale = Math.min(width, height) / 510;
     drawStickman(
       ctx,
       character,
       width * 0.31,
-      height * 0.655,
+      height * 0.595,
       charScale,
       primaryAction,
       scene.characterEmotion,
@@ -1496,7 +1516,7 @@ export function renderProjectFrame(
       ctx,
       companion,
       width * 0.69,
-      height * 0.655,
+      height * 0.595,
       charScale,
       companionAction,
       companionEmotion,

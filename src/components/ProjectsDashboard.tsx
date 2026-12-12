@@ -165,14 +165,14 @@ export function ProjectsDashboard({
         </div>
 
         {filtered.length === 0 ? (
-          <div className="py-12 text-center border border-dashed border-slate-200 rounded-lg">
-            <p className="text-sm text-slate-500">
+          <div className="py-12 text-center border border-dashed border-[#cdd0c8] bg-[#fafaf8] rounded-lg">
+            <p className="text-sm text-[#6e737d]">
               No projects match your current filter.
             </p>
             <button
               type="button"
               onClick={() => onCreateNew()}
-              className="mt-3 inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-slate-900 rounded-lg hover:bg-slate-800 cursor-pointer"
+              className="mt-3 inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-[#121316] rounded-lg hover:bg-[#26282e] transition-colors cursor-pointer"
             >
               <Plus className="w-3.5 h-3.5" aria-hidden="true" />
               <span>Create New Video</span>

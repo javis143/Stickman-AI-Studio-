@@ -141,7 +141,15 @@ export async function encodeMp4FromH264Stream(options: {
   }
 
   if (audioWavPath && fs.existsSync(audioWavPath)) {
-    args.push("-c:a", "aac", "-b:a", "192k", "-shortest");
+    args.push(
+      "-af",
+      "loudnorm=I=-14:TP=-1.0:LRA=11",
+      "-c:a",
+      "aac",
+      "-b:a",
+      "192k",
+      "-shortest"
+    );
   }
 
   args.push("-movflags", "+faststart", outputMp4Path);
@@ -201,7 +209,15 @@ export async function encodeMp4FromFrames(options: {
   );
 
   if (audioWavPath && fs.existsSync(audioWavPath)) {
-    args.push("-c:a", "aac", "-b:a", "192k", "-shortest");
+    args.push(
+      "-af",
+      "loudnorm=I=-14:TP=-1.0:LRA=11",
+      "-c:a",
+      "aac",
+      "-b:a",
+      "192k",
+      "-shortest"
+    );
   }
 
   args.push("-movflags", "+faststart", outputMp4Path);

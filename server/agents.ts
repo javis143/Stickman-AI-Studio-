@@ -433,6 +433,7 @@ class AgentPoolManager {
 
   public getKeyCount(): number {
     this.ensureInit();
+    this.checkAndReloadIfEnvChanged();
     if (this.slots.length === 0) this.refreshKeys();
     return this.slots.length;
   }
@@ -442,6 +443,7 @@ class AgentPoolManager {
     reasonIfRotated: string
   ): { slot: InternalKeySlot; rotatedFrom?: string } {
     this.ensureInit();
+    this.checkAndReloadIfEnvChanged();
     if (this.slots.length === 0) {
       this.refreshKeys();
     }
@@ -487,6 +489,7 @@ class AgentPoolManager {
 
   public getClient(apiVersion = "v1beta"): GoogleGenAI {
     this.ensureInit();
+    this.checkAndReloadIfEnvChanged();
     if (this.slots.length === 0) {
       this.refreshKeys();
     }

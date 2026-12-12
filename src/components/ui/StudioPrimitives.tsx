@@ -5,9 +5,9 @@ import {
   Clock,
   FileText,
   Film,
+  Info,
   Loader2,
   ShieldCheck,
-  Sparkles,
   X,
   XCircle,
 } from "lucide-react";
@@ -59,7 +59,7 @@ export function StudioButton({
     <button
       type={type}
       disabled={disabled || loading}
-      className={`inline-flex items-center justify-center font-semibold rounded-lg transition-colors duration-150 whitespace-nowrap shrink-0 cursor-pointer disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#15803d] focus-visible:ring-offset-2 active:translate-y-[0.5px] ${VARIANT_CLASSES[variant]} ${SIZE_CLASSES[size]} ${className}`}
+      className={`inline-flex items-center justify-center font-semibold rounded-lg transition-[background-color,border-color,color,transform] duration-150 ease-[cubic-bezier(0.2,0.8,0.2,1)] whitespace-nowrap shrink-0 cursor-pointer disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#15803d] focus-visible:ring-offset-2 hover:-translate-y-px active:translate-y-px active:scale-[0.985] disabled:transform-none ${VARIANT_CLASSES[variant]} ${SIZE_CLASSES[size]} ${className}`}
       {...rest}
     >
       {loading ? (
@@ -333,7 +333,7 @@ export function ToastBanner({
         ) : tone === "success" ? (
           <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
         ) : (
-          <Sparkles className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+          <Info className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
         )}
         <span className="leading-snug">{message}</span>
       </div>

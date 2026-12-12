@@ -16,6 +16,40 @@ export interface VideoSocialMetadata {
   formattedUploadPack: string;
 }
 
+function buildSeoShortsTitle(cleanTopic: string): string {
+  const suffix = " ⚡ #Shorts";
+  const maxTotalLen = 58;
+  const maxCoreLen = maxTotalLen - suffix.length;
+
+  let core = cleanTopic.replace(/\s+/g, " ").trim();
+  if (core.length > maxCoreLen) {
+    // Trim common conversational question prefixes only when needed to avoid mid-word truncation
+    const compacted = core
+      .replace(/^What Happens When\s+/i, "Why ")
+      .replace(/^How Does an?\s+/i, "How ")
+      .replace(/^Why Do We Use\s+/i, "Why ")
+      .replace(/^What Does an?\s+/i, "What ")
+      .replace(/\s+Actually\s+/gi, " ")
+      .trim();
+    if (compacted.length <= maxCoreLen) {
+      core = compacted;
+    } else {
+      const words = compacted.split(" ");
+      let acc = "";
+      for (const word of words) {
+        const next = acc ? `${acc} ${word}` : word;
+        if (next.length <= maxCoreLen) {
+          acc = next;
+        } else {
+          break;
+        }
+      }
+      core = acc || compacted.slice(0, maxCoreLen).trim();
+    }
+  }
+  return `${core}${suffix}`;
+}
+
 function buildFirstComments(
   job: ShortsVideoJob,
   cleanTopic: string,
@@ -32,35 +66,35 @@ function buildFirstComments(
   let pollText = "";
 
   if (lower.includes("led") || lower.includes("resistor")) {
-    questionText = `Quick question from Video #${numPad} ⚡ Have you ever accidentally burned out an LED by wiring it straight to a battery without a resistor? Drop what happened in the comments! 👇`;
-    pollText = `Quick check for builders: Which resistor value do you grab most often for a 5V LED—220Ω, 330Ω, or 1kΩ? Reply with your pick! 👇`;
+    questionText = `Quick question from Video #${numPad}: Have you ever wired an LED straight to a battery without a resistor and watched it burn out? Drop what happened below! 👇`;
+    pollText = `Which resistor value do you grab most often for a 5V LED: 220Ω, 330Ω, or 1kΩ? Reply with your pick! 👇`;
   } else if (lower.includes("diode")) {
-    questionText = `From Video #${numPad} ⚡ Why do you think diodes are called the "one-way valves" of electronics—and where have you seen one used in real gear? Share your example below! 👇`;
-    pollText = `Quick poll: Did you know the silver stripe on a diode marks the cathode (negative exit side)? Reply YES or LEARNED IT TODAY! 👇`;
+    questionText = `Video #${numPad}: Diodes act like one-way valves in circuits. Where have you spotted one inside real gear you've taken apart? Share below! 👇`;
+    pollText = `Quick poll: Did you know the silver stripe on a diode marks the cathode (negative exit side)? Reply YES or NEW TO ME! 👇`;
   } else if (lower.includes("capacitor")) {
-    questionText = `Video #${numPad} Check ⚡ If a capacitor stores charge like a tiny rapid tank, what circuit do you think needs it most—camera flashes, audio filters, or power supplies? Drop your guess! 👇`;
-    pollText = `Be honest before watching this—did you know a capacitor blocks steady DC while letting quick AC changes pass? Reply YES or NO! 👇`;
+    questionText = `Video #${numPad}: Capacitors store and dump charge in milliseconds. Which device do you think needs that burst most: camera flashes, audio filters, or power supplies? 👇`;
+    pollText = `Be honest before watching: did you know a capacitor blocks steady DC while letting rapid AC changes pass? Reply YES or NO! 👇`;
   } else if (
     lower.includes("voltage") ||
     lower.includes("current") ||
     lower.includes("resistance")
   ) {
-    questionText = `Ohm's Law check from Video #${numPad} ⚡ In simple terms, which one actually causes heat and damage when it gets too high—voltage (pressure) or current (flow)? Drop your answer below! 👇`;
-    pollText = `Which analogy clicks fastest for you—water pressure vs. flow, or highway traffic vs. speed limit? Reply A or B! 👇`;
+    questionText = `Ohm's Law check from Video #${numPad}: What actually heats up and burns a wire when it spikes too high: voltage (pressure) or current (flow)? Drop your answer! 👇`;
+    pollText = `Which analogy clicked faster for you: water pressure vs. flow, or highway traffic vs. speed limit? Reply A or B! 👇`;
   } else if (lower.includes("transistor")) {
-    questionText = `Video #${numPad} Question ⚡ Tiny transistors switch billions of times a second inside your phone—what's the first project you'd build with one as a switch? Comment below! 👇`;
-    pollText = `Quick poll: Have you ever built a circuit using a transistor as an electronic switch or amplifier yet? Reply YES or NOT YET! 👇`;
+    questionText = `Video #${numPad}: Tiny transistors switch billions of times a second inside your phone. What's the first project you'd build using one as a switch? 👇`;
+    pollText = `Quick poll: Have you built a circuit using a transistor as a switch or amplifier yet? Reply YES or NOT YET! 👇`;
   } else if (lower.includes("battery") || lower.includes("solar")) {
-    questionText = `From Video #${numPad} 🔋 What's the most surprising thing about how energy gets stored or converted here—and which power topic should JAVI cover next? Tell me below! 👇`;
-    pollText = `Quick poll: Which power tech excites you more for everyday builds—faster batteries or higher-efficiency solar cells? Reply A or B! 👇`;
+    questionText = `Video #${numPad}: What surprised you most about how power gets stored here, and which energy topic should JAVI break down next? 👇`;
+    pollText = `Which power tech do you want to learn more about next: fast-charging batteries or solar cells? Reply A or B! 👇`;
   } else {
     const companionName =
       job.companionName || (job.videoNumber % 2 === 0 ? "Maya" : "Alex");
-    questionText = `Quick question after watching Video #${numPad} (${cleanTopic}) ⚡ Did Javi and ${companionName}'s breakdown make sense in under a minute, and which topic should we animate next in the 60-video series? Comment below! 👇`;
-    pollText = `Be honest—before this Short, did you already know the real reason behind "${cleanTopic}"? Reply YES or LEARNED SOMETHING NEW! 👇`;
+    questionText = `Video #${numPad} (${cleanTopic}): Did Javi and ${companionName}'s breakdown click in under a minute, and which topic should we animate next? 👇`;
+    pollText = `Honest check before watching: did you already know the real physics behind "${cleanTopic}"? Reply YES or LEARNED IT TODAY! 👇`;
   }
 
-  const cheatsheetText = `📌 Pin Cheat-Sheet (#${numPad}/60 · ${cleanTopic}):\n${coreSummary}\n\nSave this Short for your next build & comment what you want JAVI to explain next! ⚡`;
+  const cheatsheetText = `📌 Cheat-Sheet (#${numPad}/60 · ${cleanTopic}):\n${coreSummary}\n\nSave this Short for your next build and comment what you want JAVI to explain next! ⚡`;
 
   return [
     {
@@ -91,21 +125,21 @@ export function generateVideoSocialMetadata(
   const cleanTopic = job.topic.replace(/\s+/g, " ").trim();
   const numPad = String(job.videoNumber).padStart(2, "0");
 
-  // 1. YouTube Shorts Title: Punchy, curiosity-driven, educational, includes #Shorts tag (< 70 chars)
-  const title = `${cleanTopic} ⚡ #Shorts`;
+  // 1. YouTube Shorts SEO Title: Front-loaded primary keyword, strictly <= 58 chars so mobile never truncates
+  const title = buildSeoShortsTitle(cleanTopic);
 
-  // 2. Derive topic-specific hashtags based on keywords
+  // 2. Derive focused, high-intent topic hashtags (4-6 crisp tags avoid hashtag stuffing penalties)
   const lower = (cleanTopic + " " + job.description).toLowerCase();
   const topicTags: string[] = [];
 
   if (lower.includes("led") || lower.includes("light emitting")) {
     topicTags.push("#LED", "#Circuits", "#Resistor");
   } else if (lower.includes("capacitor")) {
-    topicTags.push("#Capacitor", "#Electricity", "#EnergyStorage");
+    topicTags.push("#Capacitor", "#Electricity", "#Circuits");
   } else if (lower.includes("diode")) {
     topicTags.push("#Diode", "#Semiconductor", "#Electronics101");
   } else if (lower.includes("voltage") || lower.includes("current") || lower.includes("resistance")) {
-    topicTags.push("#OhmsLaw", "#Voltage", "#Current", "#Resistance");
+    topicTags.push("#OhmsLaw", "#Voltage", "#Current");
   } else if (lower.includes("transistor")) {
     topicTags.push("#Transistor", "#Switching", "#Silicon");
   } else if (lower.includes("inductor") || lower.includes("magnetic")) {
@@ -123,7 +157,6 @@ export function generateVideoSocialMetadata(
   } else if (lower.includes("relay") || lower.includes("switch")) {
     topicTags.push("#Relay", "#Switch", "#CircuitProtection");
   } else {
-    // Extract first two main words
     const words = cleanTopic
       .replace(/[^a-zA-Z0-9\s]/g, "")
       .split(/\s+/)
@@ -135,39 +168,32 @@ export function generateVideoSocialMetadata(
     }
   }
 
-  // Base high-performing evergreen tags for educational STEM Shorts
-  const baseTags = [
-    "#Shorts",
-    "#Electronics",
-    "#Engineering",
-    "#Physics",
-    "#HowItWorks",
-    "#Science",
-    "#STEM",
-    "#JaviExplains",
-  ];
-
-  // Combine unique tags
-  const combinedTags = Array.from(new Set([...topicTags, ...baseTags]));
+  const baseTags = ["#Shorts", "#Electronics", "#Engineering", "#HowItWorks", "#JaviExplains"];
+  const combinedTags = Array.from(new Set([...topicTags, ...baseTags])).slice(0, 6);
   const hashtagsString = combinedTags.join(" ");
 
-  // 3. YouTube Shorts Description with overview, takeaway, and series info
+  // 3. Hook-first YouTube Shorts Description (first 2 lines carry search keywords + payoff above "more")
   const companionName =
     job.companionName || (job.videoNumber % 2 === 0 ? "Maya" : "Alex");
+  const hookLead =
+    job.hookSummary && job.hookSummary.trim().length > 15
+      ? job.hookSummary.trim()
+      : job.description;
+
   const descriptionLines: string[] = [
-    `Learn ${cleanTopic.toLowerCase()} in under a minute with JAVI & ${companionName}!`,
+    `${cleanTopic} — explained in under 60 seconds with Javi & ${companionName}.`,
     "",
-    job.description,
+    hookLead,
   ];
 
-  if (job.hookSummary && job.hookSummary !== job.description) {
-    descriptionLines.push("", `💡 Quick Takeaway: ${job.hookSummary}`);
+  if (job.description && job.description.trim() !== hookLead) {
+    descriptionLines.push("", job.description.trim());
   }
 
   descriptionLines.push(
     "",
-    `⚡ Part of the JAVI Explains 60-Day Electronics Series (Day ${job.day}, Video #${numPad} of 60).`,
-    "🔔 Subscribe for daily bite-sized animated engineering breakdowns!",
+    `JAVI Explains 60-Day Engineering Series · Day ${job.day} · Video #${numPad}/60`,
+    "Subscribe for daily animated science & electronics breakdowns.",
     "",
     hashtagsString
   );

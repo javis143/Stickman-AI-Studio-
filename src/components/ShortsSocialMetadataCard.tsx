@@ -6,7 +6,6 @@ import {
   Hash,
   MessageSquareText,
   Share2,
-  Sparkles,
 } from "lucide-react";
 import { useMemo, useState } from "react";
 import type { ShortsVideoJob } from "../types/studio";
@@ -78,7 +77,7 @@ export function ShortsSocialMetadataCard({
         <button
           type="button"
           onClick={() => handleCopy("all", metadata.formattedUploadPack)}
-          className={`min-h-[34px] px-3 py-1.5 text-xs font-semibold rounded-lg border transition-all cursor-pointer inline-flex items-center gap-1.5 shrink-0 ${
+          className={`min-h-[34px] px-3 py-1.5 text-xs font-semibold rounded-lg border transition-colors cursor-pointer inline-flex items-center gap-1.5 shrink-0 ${
             copiedKey === "all"
               ? "bg-[#ecfdf5] border-[#a7f3d0] text-[#15803d]"
               : "bg-white border-[#e3e4df] hover:border-[#15803d] text-[#121316] hover:bg-[#fafaf8]"
@@ -87,11 +86,11 @@ export function ShortsSocialMetadataCard({
           {copiedKey === "all" ? (
             <>
               <Check className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>Copied All!</span>
+              <span>Copied All</span>
             </>
           ) : (
             <>
-              <Sparkles className="w-3.5 h-3.5 text-[#15803d]" aria-hidden="true" />
+              <Copy className="w-3.5 h-3.5 text-[#15803d]" aria-hidden="true" />
               <span>Copy All for Upload</span>
             </>
           )}
@@ -101,7 +100,7 @@ export function ShortsSocialMetadataCard({
       {/* Video Title Row */}
       <div className="p-3 sm:p-4 space-y-1.5">
         <div className="flex items-center justify-between gap-2">
-          <span className="text-[11px] font-semibold text-[#6e737d] uppercase tracking-wider">
+          <span className="text-xs font-semibold text-[#4a4e57]">
             Short Title
           </span>
           <button
@@ -135,7 +134,7 @@ export function ShortsSocialMetadataCard({
       {/* Description Block */}
       <div className="p-3 sm:p-4 space-y-1.5">
         <div className="flex items-center justify-between gap-2">
-          <span className="text-[11px] font-semibold text-[#6e737d] uppercase tracking-wider">
+          <span className="text-xs font-semibold text-[#4a4e57]">
             Description
           </span>
           <button
@@ -174,7 +173,7 @@ export function ShortsSocialMetadataCard({
       {activeFirstComment && (
         <div className="p-3 sm:p-4 space-y-2">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-1.5 text-[11px] font-semibold text-[#6e737d] uppercase tracking-wider">
+            <div className="flex items-center gap-1.5 text-xs font-semibold text-[#4a4e57]">
               <MessageSquareText className="w-3.5 h-3.5 text-[#15803d]" aria-hidden="true" />
               <span>First Comment (Pin After Publishing)</span>
             </div>
@@ -237,8 +236,8 @@ export function ShortsSocialMetadataCard({
       {/* Hashtags Strip */}
       <div className="p-3 sm:p-4 space-y-2">
         <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-1.5 text-[11px] font-semibold text-[#6e737d] uppercase tracking-wider">
-            <Hash className="w-3 h-3 text-[#15803d]" aria-hidden="true" />
+          <div className="flex items-center gap-1.5 text-xs font-semibold text-[#4a4e57]">
+            <Hash className="w-3.5 h-3.5 text-[#15803d]" aria-hidden="true" />
             <span>Hashtags ({metadata.hashtags.length})</span>
           </div>
           <button

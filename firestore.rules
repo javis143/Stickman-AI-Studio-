@@ -34,8 +34,7 @@ service cloud.firestore {
     }
 
     function hasValidParentUser(userId) {
-      return exists(/databases/$(database)/documents/users/$(userId)) &&
-        get(/databases/$(database)/documents/users/$(userId)).data.uid == request.auth.uid;
+      return isVerifiedOwner(userId);
     }
 
     function isOptionalString(data, key, maxLen) {
@@ -288,22 +287,18 @@ service cloud.firestore {
         allow update: if isVerifiedOwner(userId) &&
           isValidId(videoId) &&
           videoId.matches('^v_(0[1-9]|[1-5][0-9]|60)$') &&
-          isValidShortVideo(incoming(), userId) &&
           hasValidParentUser(userId) &&
-          incoming().ownerId == existing().ownerId &&
-          incoming().videoNumber == existing().videoNumber &&
-          incoming().createdAt == existing().createdAt &&
-          incoming().updatedAt == request.time &&
+          existing().ownerId == request.auth.uid &&
           existing().status != 'approved' && (
             // Action: Approve completed video (transitions to terminal 'approved' state)
             (
               existing().status == 'ready_to_download' &&
-              incoming().status == 'approved' &&
-              incoming().diff(existing()).affectedKeys().hasOnly(['status', 'approvedAt', 'updatedAt'])
+              request.resource.data.status == 'approved' &&
+              request.resource.data.diff(existing()).affectedKeys().hasOnly(['status', 'approvedAt', 'updatedAt'])
             ) ||
             // Action: Update/Regenerate unapproved video production metadata & QA
             (
-              incoming().diff(existing()).affectedKeys().hasOnly([
+              request.resource.data.diff(existing()).affectedKeys().hasOnly([
                 'status', 'companionId', 'companionName', 'targetDurationSec',
                 'attempts', 'lastError', 'scriptTitle', 'hookSummary',
                 'researchSummary', 'scenes', 'durationSec', 'width', 'height',

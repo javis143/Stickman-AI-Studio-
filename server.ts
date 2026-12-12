@@ -933,8 +933,10 @@ Primary Host: ${primaryHost} (speaker: "primary")
 Companion Co-Host: ${companionHost} (${companionRole}, speaker: "companion") — BOTH hosts appear together in every scene!
 
 Rules:
-1. Write crisp conversational dialogue alternating naturally between "${primaryHost}" (speaker: "primary", explains mechanisms/facts) and "${companionHost}" (speaker: "companion", asks curious beginner questions, voices common misconceptions, or connects analogies). At least 2 scenes MUST use speaker: "companion" and at least 2 scenes MUST use speaker: "primary".
-2. Tailor EVERY scene's visuals and components strictly to THIS topic and description. Never reuse unrelated templates (do NOT use LED/resistor circuit visuals unless the topic is actually about LEDs/circuits/resistors!).
+1. Write crisp, natural spoken dialogue alternating between "${primaryHost}" (speaker: "primary", explains mechanisms/facts) and "${companionHost}" (speaker: "companion", asks curious beginner questions, voices common misconceptions, or connects analogies). At least 2 scenes MUST use speaker: "companion" and at least 2 scenes MUST use speaker: "primary".
+2. Scene 1 MUST deliver a <= 12-word spoken hook with the topic in the first 5 words (no "Today we're talking about" or "Have you ever wondered" intros), paired with a distinct <= 6-word on-screen headline that adds contrast rather than repeating the voiceover. Include a mid-video re-hook / surprise around the halfway scene.
+3. Human speech only: NEVER use em-dashes (—) or AI buzzwords ("unlock", "seamless", "game-changer", "delve"). Keep sentences short (4 to 14 words), conversational, and spoken directly to "you".
+4. Tailor EVERY scene's visuals and components strictly to THIS topic and description. Never reuse unrelated templates (do NOT use LED/resistor circuit visuals unless the topic is actually about LEDs/circuits/resistors!).
 3. Choose the best visualType for each scene from:
    - "custom_illustration": bespoke topic-specific realistic component photo or detailed cutaway diagram (RECOMMENDED for most scenes featuring physical parts, electronics, hardware, science, nature, or inventions)
    - "formula_board": whiteboard showing topic-specific equations, numbers, or rules

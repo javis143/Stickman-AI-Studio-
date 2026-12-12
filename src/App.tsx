@@ -1,12 +1,37 @@
-import { useCallback, useEffect, useRef, useState } from "react";
-import { CharacterStudio } from "./components/CharacterStudio";
-import { DiagnosticsPanel } from "./components/DiagnosticsPanel";
-import { NewProjectWizard } from "./components/NewProjectWizard";
-import { ProjectsDashboard } from "./components/ProjectsDashboard";
+import { Suspense, lazy, useCallback, useEffect, useRef, useState } from "react";
 import { ShortsStudio } from "./components/ShortsStudio";
-import { StudioGuide } from "./components/StudioGuide";
-import { StudioWorkspace } from "./components/StudioWorkspace";
 import { TopNav } from "./components/TopNav";
+
+const CharacterStudio = lazy(() =>
+  import("./components/CharacterStudio").then((m) => ({
+    default: m.CharacterStudio,
+  }))
+);
+const DiagnosticsPanel = lazy(() =>
+  import("./components/DiagnosticsPanel").then((m) => ({
+    default: m.DiagnosticsPanel,
+  }))
+);
+const NewProjectWizard = lazy(() =>
+  import("./components/NewProjectWizard").then((m) => ({
+    default: m.NewProjectWizard,
+  }))
+);
+const ProjectsDashboard = lazy(() =>
+  import("./components/ProjectsDashboard").then((m) => ({
+    default: m.ProjectsDashboard,
+  }))
+);
+const StudioGuide = lazy(() =>
+  import("./components/StudioGuide").then((m) => ({
+    default: m.StudioGuide,
+  }))
+);
+const StudioWorkspace = lazy(() =>
+  import("./components/StudioWorkspace").then((m) => ({
+    default: m.StudioWorkspace,
+  }))
+);
 import { useFirebaseAuth } from "./contexts/FirebaseContext";
 import { DEFAULT_CHARACTERS, createLedTestProject } from "./data/defaults";
 import { isFirestoreOfflineError } from "./lib/firebase";
@@ -460,6 +485,13 @@ export default function App() {
 
   return (
     <div className="min-h-screen flex flex-col bg-[#f7f7f5] text-[#121316]">
+      <a
+        href="#studio-main"
+        className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-50 focus:px-3 focus:py-2 focus:rounded-lg focus:bg-[#15803d] focus:text-white focus:text-xs focus:font-semibold"
+      >
+        Skip to studio workspace
+      </a>
+
       <TopNav
         activeSection={activeSection}
         onSelectSection={setActiveSection}
@@ -469,13 +501,22 @@ export default function App() {
         }}
       />
 
-      <main className="flex-1 max-w-[1440px] w-full mx-auto px-3.5 sm:px-6 lg:px-8 pt-4 sm:pt-6 pb-20 md:pb-10">
+      <main
+        id="studio-main"
+        className="flex-1 max-w-[1440px] w-full mx-auto px-3.5 sm:px-6 lg:px-8 pt-4 sm:pt-6 pb-20 md:pb-10"
+      >
         {!loaded ? (
           <div className="py-20 text-center text-sm text-[#6e737d]">
-            Loading JAVI Shorts Studio...
+            Loading JAVI Shorts Studio…
           </div>
         ) : (
-          <>
+          <Suspense
+            fallback={
+              <div className="py-16 text-center text-sm text-[#6e737d]">
+                Loading workspace…
+              </div>
+            }
+          >
             {activeSection === "shorts" && <ShortsStudio />}
 
             {activeSection === "dashboard" && (
@@ -546,23 +587,25 @@ export default function App() {
             {activeSection === "diagnostics" && <DiagnosticsPanel />}
 
             {activeSection === "guide" && <StudioGuide />}
-          </>
+          </Suspense>
         )}
       </main>
 
       {wizardOpen && (
-        <NewProjectWizard
-          characters={characters}
-          initialPresetId={wizardPresetId}
-          onClose={() => setWizardOpen(false)}
-          onCreateProject={(proj, autoRun) => {
-            persistProject(proj);
-            setActiveProjectId(proj.id);
-            setWizardOpen(false);
-            setAutoTriggerProduction(autoRun);
-            setActiveSection("studio");
-          }}
-        />
+        <Suspense fallback={null}>
+          <NewProjectWizard
+            characters={characters}
+            initialPresetId={wizardPresetId}
+            onClose={() => setWizardOpen(false)}
+            onCreateProject={(proj, autoRun) => {
+              persistProject(proj);
+              setActiveProjectId(proj.id);
+              setWizardOpen(false);
+              setAutoTriggerProduction(autoRun);
+              setActiveSection("studio");
+            }}
+          />
+        </Suspense>
       )}
     </div>
   );

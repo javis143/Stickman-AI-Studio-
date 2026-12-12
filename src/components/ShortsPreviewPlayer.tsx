@@ -292,24 +292,24 @@ export function ShortsPreviewPlayer({
 
   if (job.mp4Url) {
     return (
-      <div className="bg-[#f1f2ef] border border-[#e3e4df] rounded-xl p-3 space-y-2.5">
-        <div className="flex items-center justify-between gap-2 text-[11px] font-medium text-[#4a4e57]">
-          <span className="text-[#15803d] font-semibold">
-            Final Rendered MP4 Preview
+      <div className="bg-[#0c0d0f] border border-[#1f2328] rounded-xl p-3 space-y-2.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.05)]">
+        <div className="flex items-center justify-between gap-2 text-[11px] font-medium text-[#9aa0a6]">
+          <span className="text-[#4ade80] font-semibold">
+            Final Rendered MP4
           </span>
           {onExpandPreview && (
             <button
               type="button"
               onClick={onExpandPreview}
-              className="inline-flex items-center gap-1 text-[#121316] hover:text-[#15803d] font-semibold cursor-pointer"
+              className="inline-flex items-center gap-1 text-[#edefef] hover:text-[#4ade80] font-medium transition-colors cursor-pointer"
             >
               <Maximize2 className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>Full Preview</span>
+              <span>Theater</span>
             </button>
           )}
         </div>
 
-        <div className={`mx-auto w-full ${maxWidthClass} rounded-lg overflow-hidden bg-black border border-[#cdd0c8]`}>
+        <div className={`mx-auto w-full ${maxWidthClass} rounded-lg overflow-hidden bg-black ring-1 ring-white/10`}>
           <video
             key={job.mp4Url + job.updatedAt}
             src={job.mp4Url}
@@ -330,26 +330,26 @@ export function ShortsPreviewPlayer({
     )?.scene || draftTimeline[0]?.scene;
 
   return (
-    <div className="bg-[#f1f2ef] border border-[#e3e4df] rounded-xl p-3 space-y-2.5">
-      <div className="flex items-center justify-between gap-2 text-[11px] font-medium text-[#4a4e57]">
+    <div className="bg-[#0c0d0f] border border-[#1f2328] rounded-xl p-3 space-y-2.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.05)]">
+      <div className="flex items-center justify-between gap-2 text-[11px] font-medium text-[#9aa0a6]">
         <span>
           {job.scenes.length > 0
-            ? "Storyboard Animation Preview"
-            : "Concept Animation Preview (Unrendered)"}
+            ? "Storyboard Preview"
+            : "Concept Draft"}
         </span>
         {onExpandPreview && (
           <button
             type="button"
             onClick={onExpandPreview}
-            className="inline-flex items-center gap-1 text-[#121316] hover:text-[#15803d] font-semibold cursor-pointer"
+            className="inline-flex items-center gap-1 text-[#edefef] hover:text-[#4ade80] font-medium transition-colors cursor-pointer"
           >
             <Maximize2 className="w-3.5 h-3.5" aria-hidden="true" />
-            <span>Full Preview</span>
+            <span>Theater</span>
           </button>
         )}
       </div>
 
-      <div className={`mx-auto w-full ${maxWidthClass} rounded-lg overflow-hidden bg-[#faf8f2] border border-[#cdd0c8]`}>
+      <div className={`mx-auto w-full ${maxWidthClass} rounded-lg overflow-hidden bg-[#faf8f2] ring-1 ring-white/15`}>
         <canvas
           ref={canvasRef}
           width={360}
@@ -359,13 +359,13 @@ export function ShortsPreviewPlayer({
       </div>
 
       {/* Draft Animation Controls */}
-      <div className="bg-white border border-[#e3e4df] rounded-lg p-2.5 space-y-2">
+      <div className="bg-[#141619] border border-white/10 rounded-lg p-2.5 space-y-1.5">
         <div className="flex items-center gap-2">
           <button
             type="button"
             onClick={() => setDraftPlaying((p) => !p)}
             aria-label={draftPlaying ? "Pause draft preview" : "Play draft preview"}
-            className="min-w-[38px] min-h-[38px] inline-flex items-center justify-center rounded-md bg-[#121316] hover:bg-[#26282e] text-white cursor-pointer shrink-0"
+            className="min-w-[36px] min-h-[36px] inline-flex items-center justify-center rounded-md bg-white hover:bg-[#e5e7eb] text-[#0c0d0f] transition-colors cursor-pointer shrink-0"
           >
             {draftPlaying ? (
               <Pause className="w-4 h-4" aria-hidden="true" />
@@ -385,10 +385,10 @@ export function ShortsPreviewPlayer({
               setDraftTimeSec(Number(e.target.value));
             }}
             aria-label="Preview timeline"
-            className="flex-1 accent-[#15803d] cursor-pointer"
+            className="flex-1 accent-[#4ade80] cursor-pointer"
           />
 
-          <span className="text-[11px] font-mono tabular-nums text-[#4a4e57] shrink-0">
+          <span className="text-[11px] font-mono tabular-nums text-[#edefef] shrink-0">
             {formatSec(draftTimeSec)} / {formatSec(draftDuration)}
           </span>
 
@@ -399,17 +399,17 @@ export function ShortsPreviewPlayer({
               setDraftTimeSec(0);
             }}
             aria-label="Restart preview"
-            className="min-w-[34px] min-h-[34px] inline-flex items-center justify-center rounded-md border border-[#e3e4df] bg-white hover:bg-[#f1f2ef] text-[#4a4e57] cursor-pointer shrink-0"
+            className="min-w-[34px] min-h-[34px] inline-flex items-center justify-center rounded-md border border-white/10 bg-[#1a1d21] hover:bg-[#22262b] text-[#d1d5db] transition-colors cursor-pointer shrink-0"
           >
             <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
           </button>
         </div>
 
-        <div className="text-[11px] text-[#6e737d] flex items-center justify-between gap-2">
+        <div className="text-[11px] text-[#9aa0a6] flex items-center justify-between gap-2">
           <span className="truncate">
             Scene {activeScene?.order || 1}: {activeScene?.title || "Preview"}
           </span>
-          <span className="shrink-0">No audio until rendered</span>
+          <span className="shrink-0">Silent draft</span>
         </div>
       </div>
     </div>

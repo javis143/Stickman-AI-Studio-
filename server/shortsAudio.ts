@@ -163,6 +163,72 @@ function encodeFloatToWav(samples: Float32Array, sampleRate = SAMPLE_RATE): Buff
   return Buffer.concat([header, pcm]);
 }
 
+function trimSpeechSilence(
+  samples: Float32Array,
+  sampleRate = SAMPLE_RATE
+): Float32Array {
+  if (samples.length < sampleRate * 0.25) return samples;
+  const threshold = 0.012;
+  let firstSpeech = 0;
+  let lastSpeech = samples.length - 1;
+
+  for (let i = 0; i < samples.length; i++) {
+    if (Math.abs(samples[i]) >= threshold) {
+      firstSpeech = i;
+      break;
+    }
+  }
+  for (let i = samples.length - 1; i >= firstSpeech; i--) {
+    if (Math.abs(samples[i]) >= threshold) {
+      lastSpeech = i;
+      break;
+    }
+  }
+
+  const leadPad = Math.round(0.055 * sampleRate);
+  const trailPad = Math.round(0.085 * sampleRate);
+  const start = Math.max(0, firstSpeech - leadPad);
+  const end = Math.min(samples.length, lastSpeech + trailPad);
+
+  if (end - start < Math.round(0.35 * sampleRate)) {
+    return samples;
+  }
+
+  const trimmed = samples.slice(start, end);
+  // Apply short 8ms micro-fades to avoid clicks
+  const fadeSamples = Math.min(Math.round(0.008 * sampleRate), Math.floor(trimmed.length / 4));
+  for (let i = 0; i < fadeSamples; i++) {
+    const g = i / fadeSamples;
+    trimmed[i] *= g;
+    trimmed[trimmed.length - 1 - i] *= g;
+  }
+  return trimmed;
+}
+
+export function tightenWavTurnInPlace(audioUrl?: string): {
+  durationSec: number;
+  speechEnvelope: number[];
+} | null {
+  if (!audioUrl || !audioUrl.startsWith("/storage/")) return null;
+  const rel = audioUrl.replace(/^\/storage\//, "");
+  const wavPath = path.resolve(STORAGE_ROOT, rel);
+  if (!wavPath.startsWith(path.resolve(STORAGE_ROOT) + path.sep)) return null;
+
+  const decoded = readWavMonoFloat(wavPath);
+  if (!decoded) return null;
+
+  const trimmed = trimSpeechSilence(decoded.samples, SAMPLE_RATE);
+  const savedTrimmedSec = (decoded.samples.length - trimmed.length) / SAMPLE_RATE;
+  if (savedTrimmedSec > 0.08) {
+    fs.writeFileSync(wavPath, encodeFloatToWav(trimmed, SAMPLE_RATE));
+  }
+
+  return {
+    durationSec: Number((trimmed.length / SAMPLE_RATE).toFixed(2)),
+    speechEnvelope: computeSamplesEnvelope(trimmed, 20),
+  };
+}
+
 export function buildMixedShortsWav(options: {
   scenes: ShortsScenePlan[];
   totalDurationSec: number;
@@ -185,11 +251,12 @@ export function buildMixedShortsWav(options: {
     const decoded = readWavMonoFloat(wavPath);
     if (!decoded) continue;
 
+    const cleanSamples = trimSpeechSilence(decoded.samples, SAMPLE_RATE);
     const startSample = Math.max(0, Math.round(scene.startSec * SAMPLE_RATE));
-    for (let i = 0; i < decoded.samples.length; i++) {
+    for (let i = 0; i < cleanSamples.length; i++) {
       const idx = startSample + i;
       if (idx >= totalSamples) break;
-      const sample = decoded.samples[i];
+      const sample = cleanSamples[i];
       mix[idx] += sample;
       voicePresence[idx] = Math.max(voicePresence[idx], Math.abs(sample));
     }

@@ -45,6 +45,7 @@ export function TopNav({
           <button
             type="button"
             onClick={() => onSelectSection("shorts")}
+            title="Go to JAVI Shorts Studio Home"
             className="text-base sm:text-lg font-display font-bold tracking-tight text-[#121316] whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#15803d] rounded"
           >
             JAVI Shorts Studio
@@ -61,6 +62,7 @@ export function TopNav({
                   key={link.id}
                   type="button"
                   onClick={() => onSelectSection(link.id)}
+                  title={`Switch to ${link.label} view`}
                   className={`relative py-4 text-sm font-medium transition-colors duration-150 whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#15803d] ${
                     active
                       ? "text-[#121316]"
@@ -79,21 +81,24 @@ export function TopNav({
             })}
           </nav>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-3 shrink-0">
             {authReady &&
               (user ? (
-                <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-[#e3e4df] bg-[#fafaf8] text-xs text-[#121316]">
+                <div
+                  className="inline-flex items-center gap-1.5 text-xs text-[#4a4e57]"
+                  title={`Cloud synchronization active: Signed in as ${user.email || user.displayName || "Google user"}`}
+                >
                   <Cloud className="w-3.5 h-3.5 text-[#15803d] shrink-0" aria-hidden="true" />
-                  <span className="hidden sm:inline max-w-[120px] truncate font-medium">
-                    {user.displayName || user.email || "Synced"}
+                  <span className="hidden sm:inline max-w-[132px] truncate font-medium text-[#121316]">
+                    {user.displayName || user.email || "Cloud synced"}
                   </span>
                   <button
                     type="button"
                     disabled={authBusy}
                     onClick={() => signOut()}
-                    title={`Signed in as ${user.email || "Google user"} — Sign out`}
+                    title={`Signed in as ${user.email || "Google user"} — Click to sign out`}
                     aria-label="Sign out"
-                    className="p-1 text-[#6e737d] hover:text-[#121316] cursor-pointer"
+                    className="p-1.5 rounded-md text-[#6e737d] hover:text-[#121316] hover:bg-[#f1f2ef] transition-colors cursor-pointer"
                   >
                     <LogOut className="w-3.5 h-3.5" aria-hidden="true" />
                   </button>
@@ -103,17 +108,19 @@ export function TopNav({
                   type="button"
                   disabled={authBusy}
                   onClick={() => signIn()}
-                  className="min-h-[36px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#121316] bg-[#f1f2ef] hover:bg-[#e3e4df] border border-[#e3e4df] rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  title="Sign in with Google account for cloud synchronization and cross-device sync"
+                  className="min-h-[36px] inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold text-[#4a4e57] hover:text-[#121316] hover:bg-[#f1f2ef] rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   <LogIn className="w-3.5 h-3.5 text-[#15803d]" aria-hidden="true" />
-                  <span>{authBusy ? "Signing in..." : "Save to Cloud"}</span>
+                  <span>{authBusy ? "Signing in..." : "Sign in"}</span>
                 </button>
               ))}
 
             <button
               type="button"
               onClick={onNewProject}
-              className="min-h-[38px] inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs sm:text-sm font-semibold text-white bg-[#121316] hover:bg-[#26282e] rounded-lg transition-colors duration-150 whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#15803d] focus-visible:ring-offset-2"
+              title="Create a new short video project (Cmd/Ctrl + N)"
+              className="min-h-[38px] inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs sm:text-sm font-semibold text-white bg-[#121316] hover:bg-[#26282e] rounded-lg transition-[background-color,transform] duration-150 hover:-translate-y-px active:translate-y-px active:scale-[0.985] whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#15803d] focus-visible:ring-offset-2"
             >
               <Plus className="w-4 h-4 shrink-0" aria-hidden="true" />
               <span className="hidden sm:inline">New Video</span>
@@ -136,6 +143,7 @@ export function TopNav({
               key={link.id}
               type="button"
               onClick={() => onSelectSection(link.id)}
+              title={`Switch to ${link.label} view`}
               className={`flex flex-col items-center justify-center gap-0.5 min-h-[44px] text-[10px] font-medium transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#15803d] ${
                 active ? "text-[#15803d] font-semibold" : "text-[#6e737d]"
               }`}
@@ -149,3 +157,4 @@ export function TopNav({
     </>
   );
 }
+
