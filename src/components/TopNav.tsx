@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import { useFirebaseAuth } from "../contexts/FirebaseContext";
 import { useSocialAccounts } from "../contexts/SocialAccountsContext";
+import logoImg from "../assets/images/bigexplainer_logo_1797785465492.jpg";
 import type { AppSection } from "../types/studio";
 
 interface TopNavProps {
@@ -48,10 +49,18 @@ export function TopNav({
           <button
             type="button"
             onClick={() => onSelectSection("shorts")}
-            title="Go to JAVI Shorts Studio Home"
-            className="text-base sm:text-lg font-display font-bold tracking-tight text-[#121316] whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#15803d] rounded"
+            title="Go to 2BigExplainer Home"
+            className="inline-flex items-center gap-2 text-base sm:text-lg font-display font-bold tracking-tight text-[#121316] whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#15803d] rounded"
           >
-            JAVI Shorts Studio
+            <span className="w-8 h-8 sm:w-9 sm:h-9 rounded-lg overflow-hidden shrink-0 inline-flex items-center justify-center bg-[#121316]">
+              <img
+                src={logoImg}
+                alt="2BigExplainer logo"
+                referrerPolicy="no-referrer"
+                className="w-full h-full object-cover scale-[1.95]"
+              />
+            </span>
+            <span>2BigExplainer</span>
           </button>
 
           <nav

@@ -3,6 +3,7 @@ import {
   Check,
   CheckCircle2,
   Copy,
+  Download,
   Link2,
   Loader2,
   ShieldCheck,
@@ -10,6 +11,8 @@ import {
   X,
 } from "lucide-react";
 import { useState } from "react";
+import appIconImg from "../assets/images/bigexplainer_app_icon_1797785297549.jpg";
+import logoImg from "../assets/images/bigexplainer_logo_1797785465492.jpg";
 import { useSocialAccounts } from "../contexts/SocialAccountsContext";
 import { copyToClipboard } from "../utils/shortsSocialMetadata";
 import { StudioButton } from "./ui/StudioPrimitives";
@@ -308,6 +311,58 @@ export function SocialAccountsModal() {
                   <span>{copiedUri === "facebook" ? "Copied" : "Copy"}</span>
                 </button>
               </div>
+            </div>
+          </div>
+
+          {/* Downloadable 1024x1024 Brand Assets */}
+          <div className="border-t border-[#e3e4df] pt-3 space-y-2">
+            <div className="text-[11px] font-semibold text-[#4a4e57]">
+              App Icon &amp; Logo (1024×1024 JPEG for TikTok &amp; Meta)
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <a
+                href={logoImg}
+                download="2bigexplainer-logo-1024x1024.jpg"
+                className="flex items-center gap-2.5 p-2 rounded-lg border border-[#e3e4df] bg-[#fafaf8] hover:border-[#15803d] hover:bg-white transition-colors no-underline"
+              >
+                <img
+                  src={logoImg}
+                  alt="2BigExplainer Logo"
+                  referrerPolicy="no-referrer"
+                  className="w-9 h-9 rounded-md border border-[#e3e4df] object-cover shrink-0"
+                />
+                <div className="min-w-0 flex-1">
+                  <div className="text-[11px] font-semibold text-[#121316] truncate">
+                    Logo
+                  </div>
+                  <div className="inline-flex items-center gap-1 text-[10px] text-[#15803d] font-medium">
+                    <Download className="w-3 h-3" aria-hidden="true" />
+                    <span>Download</span>
+                  </div>
+                </div>
+              </a>
+
+              <a
+                href={appIconImg}
+                download="2bigexplainer-app-icon-1024x1024.jpg"
+                className="flex items-center gap-2.5 p-2 rounded-lg border border-[#e3e4df] bg-[#fafaf8] hover:border-[#15803d] hover:bg-white transition-colors no-underline"
+              >
+                <img
+                  src={appIconImg}
+                  alt="2BigExplainer App Icon"
+                  referrerPolicy="no-referrer"
+                  className="w-9 h-9 rounded-md border border-[#e3e4df] object-cover shrink-0"
+                />
+                <div className="min-w-0 flex-1">
+                  <div className="text-[11px] font-semibold text-[#121316] truncate">
+                    App Icon
+                  </div>
+                  <div className="inline-flex items-center gap-1 text-[10px] text-[#15803d] font-medium">
+                    <Download className="w-3 h-3" aria-hidden="true" />
+                    <span>Download</span>
+                  </div>
+                </div>
+              </a>
             </div>
           </div>
 
