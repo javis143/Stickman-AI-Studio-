@@ -76,6 +76,21 @@ async function createApp() {
   // Multi-user TikTok & Facebook OAuth 2.0 and publishing proxy routes
   registerSocialOAuthRoutes(app);
 
+  // TikTok Developers URL prefix verification signature
+  app.get(
+    [
+      "/tiktokLH3uNkY4WaBJX3EZ8iux4mktSU6zSokY.txt",
+      "/terms/tiktokLH3uNkY4WaBJX3EZ8iux4mktSU6zSokY.txt",
+      "/privacy/tiktokLH3uNkY4WaBJX3EZ8iux4mktSU6zSokY.txt",
+    ],
+    (_req, res) => {
+      res
+        .status(200)
+        .type("text/plain; charset=utf-8")
+        .send("tiktok-developers-site-verification=LH3uNkY4WaBJX3EZ8iux4mktSU6zSokY");
+    }
+  );
+
   // Public legal pages required for TikTok & Meta OAuth developer registration
   app.get(["/privacy", "/privacy/"], (_req, res) => {
     res
