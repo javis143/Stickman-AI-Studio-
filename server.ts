@@ -76,7 +76,7 @@ async function createApp() {
   // Multi-user TikTok & Facebook OAuth 2.0 and publishing proxy routes
   registerSocialOAuthRoutes(app);
 
-  // TikTok Developers URL prefix verification signature
+  // TikTok Developers URL prefix verification signatures
   app.get(
     [
       "/tiktokLH3uNkY4WaBJX3EZ8iux4mktSU6zSokY.txt",
@@ -88,6 +88,23 @@ async function createApp() {
         .status(200)
         .type("text/plain; charset=utf-8")
         .send("tiktok-developers-site-verification=LH3uNkY4WaBJX3EZ8iux4mktSU6zSokY");
+    }
+  );
+
+  app.get(
+    [
+      "/tiktokngzCBJENJbtf08sjC5Oe1VE8zNXclD2G.txt",
+      "/terms/tiktokngzCBJENJbtf08sjC5Oe1VE8zNXclD2G.txt",
+      "/privacy/tiktokngzCBJENJbtf08sjC5Oe1VE8zNXclD2G.txt",
+      "/terms-and-conditions/tiktokngzCBJENJbtf08sjC5Oe1VE8zNXclD2G.txt",
+      "/terms-of-service/tiktokngzCBJENJbtf08sjC5Oe1VE8zNXclD2G.txt",
+      "/privacy-policy/tiktokngzCBJENJbtf08sjC5Oe1VE8zNXclD2G.txt",
+    ],
+    (_req, res) => {
+      res
+        .status(200)
+        .type("text/plain; charset=utf-8")
+        .send("tiktok-developers-site-verification=ngzCBJENJbtf08sjC5Oe1VE8zNXclD2G");
     }
   );
 
