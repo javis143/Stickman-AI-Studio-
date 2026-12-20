@@ -2,6 +2,8 @@ import type { CaptionCue, Scene } from "../types/studio";
 
 export function buildCaptionsFromScenes(scenes: Scene[]): CaptionCue[] {
   const cues: CaptionCue[] = [];
+  const totalSec = getTotalProjectDuration(scenes);
+  const wordsPerCue = totalSec > 600 ? 11 : totalSec > 240 ? 8 : 6;
   let cursor = 0;
 
   for (const scene of scenes) {
@@ -11,15 +13,15 @@ export function buildCaptionsFromScenes(scenes: Scene[]): CaptionCue[] {
       .map((s) => s.trim())
       .filter(Boolean);
 
-    // Further chunk long sentences into readable 5-8 word mobile caption lines
+    // Chunk long sentences into readable caption lines (adapting for long-form projects)
     const chunks: string[] = [];
     for (const sentence of sentences) {
       const words = sentence.split(/\s+/);
-      if (words.length <= 7) {
+      if (words.length <= wordsPerCue + 1) {
         chunks.push(sentence);
       } else {
-        for (let i = 0; i < words.length; i += 6) {
-          chunks.push(words.slice(i, i + 6).join(" "));
+        for (let i = 0; i < words.length; i += wordsPerCue) {
+          chunks.push(words.slice(i, i + wordsPerCue).join(" "));
         }
       }
     }

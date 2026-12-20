@@ -11,7 +11,7 @@ import {
   X,
   XCircle,
 } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { ShortsScheduleConfig, ShortsVideoJob } from "../types/studio";
 import { ShortsPreviewPlayer } from "./ShortsPreviewPlayer";
 import {
@@ -33,6 +33,11 @@ interface ShortsDetailPanelProps {
   onApprove: (videoNumber: number, enableSchedule: boolean) => void;
   onDownloadMp4: (job: ShortsVideoJob) => void;
   onRestoreMp4?: (videoNumber: number) => void;
+  onChangeTargetDuration?: (
+    videoNumber: number,
+    targetDurationSec: number | "auto"
+  ) => void;
+  onExpandToLongVideo?: (job: ShortsVideoJob) => void;
   onOpenTheater?: (videoNumber: number, onlyRendered?: boolean) => void;
   onCloseMobile?: () => void;
 }
@@ -53,6 +58,8 @@ export function ShortsDetailPanel({
   onApprove,
   onDownloadMp4,
   onRestoreMp4,
+  onChangeTargetDuration,
+  onExpandToLongVideo,
   onOpenTheater,
   onCloseMobile,
 }: ShortsDetailPanelProps) {
@@ -69,6 +76,11 @@ export function ShortsDetailPanel({
       ? "Kore"
       : "Fenrir";
   const targetDuration = job.targetDurationSec || 45;
+  const [customSecInput, setCustomSecInput] = useState<string>(String(targetDuration));
+
+  useEffect(() => {
+    setCustomSecInput(String(job.targetDurationSec || 45));
+  }, [job.videoNumber, job.targetDurationSec]);
 
   return (
     <div className="flex flex-col h-full">
@@ -120,6 +132,103 @@ export function ShortsDetailPanel({
           hasMp4={Boolean(job.mp4Url)}
           qaPassed={job.qaPassed}
         />
+
+        {/* Top Video Length Selector (30s–10m) + Custom Input + Long Video Launcher */}
+        {(onChangeTargetDuration || onExpandToLongVideo) && (
+          <div className="rounded-lg border border-[#e3e4df] bg-[#fafaf8] p-2.5 space-y-2 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              {onChangeTargetDuration && job.status !== "approved" ? (
+                <div className="flex flex-wrap items-center gap-2">
+                  <label className="inline-flex items-center gap-1.5 text-[#4a4e57]">
+                    <span className="font-semibold text-[#121316]">Video Length:</span>
+                    <select
+                      value={targetDuration}
+                      disabled={mutating || isBusy}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        onChangeTargetDuration(
+                          job.videoNumber,
+                          val === "auto" ? "auto" : Number(val)
+                        );
+                      }}
+                      title="Choose target video length (30s up to 10 min)"
+                      className="min-h-[32px] px-2 py-1 text-xs font-mono font-semibold text-[#121316] bg-white border border-[#e3e4df] rounded-md cursor-pointer focus:outline-none focus:ring-2 focus:ring-[#15803d]"
+                    >
+                      {![30, 45, 60, 90, 120, 180, 300, 480, 600].includes(
+                        targetDuration
+                      ) && (
+                        <option value={targetDuration}>
+                          {targetDuration}s (Custom)
+                        </option>
+                      )}
+                      <option value="auto">Auto (32–46s)</option>
+                      <option value={30}>30s (Quick Short)</option>
+                      <option value={45}>45s (Standard Short)</option>
+                      <option value={60}>60s (1 min Short)</option>
+                      <option value={90}>90s (1.5 min Extended)</option>
+                      <option value={120}>120s (2 min Deep Short)</option>
+                      <option value={180}>180s (3 min Reel / Short)</option>
+                      <option value={300}>300s (5 min Explainer)</option>
+                      <option value={480}>480s (8 min Deep-Dive)</option>
+                      <option value={600}>600s (10 min Full Guide)</option>
+                    </select>
+                  </label>
+
+                  <form
+                    className="inline-flex items-center gap-1"
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      const num = Math.max(
+                        30,
+                        Math.min(600, Math.round(Number(customSecInput) || 45))
+                      );
+                      setCustomSecInput(String(num));
+                      onChangeTargetDuration(job.videoNumber, num);
+                    }}
+                  >
+                    <input
+                      type="number"
+                      min={30}
+                      max={600}
+                      step={5}
+                      disabled={mutating || isBusy}
+                      value={customSecInput}
+                      onChange={(e) => setCustomSecInput(e.target.value)}
+                      aria-label="Custom duration in seconds (30 to 600)"
+                      title="Enter any exact duration in seconds (30–600s)"
+                      className="w-16 min-h-[32px] px-2 py-1 text-xs font-mono font-semibold text-[#121316] bg-white border border-[#e3e4df] rounded-md focus:outline-none focus:ring-2 focus:ring-[#15803d]"
+                    />
+                    <span className="text-[11px] font-mono text-[#6e737d]">s</span>
+                    <button
+                      type="submit"
+                      disabled={mutating || isBusy}
+                      className="min-h-[32px] px-2 py-1 text-xs font-semibold text-[#121316] bg-white hover:bg-[#f1f2ef] disabled:text-[#9ca0a8] border border-[#e3e4df] rounded-md cursor-pointer"
+                    >
+                      Set
+                    </button>
+                  </form>
+                </div>
+              ) : (
+                <span className="text-xs font-mono text-[#6e737d]">
+                  Target Length: <strong className="text-[#121316]">{targetDuration}s</strong>{" "}
+                  (Approved &amp; Locked)
+                </span>
+              )}
+
+              {onExpandToLongVideo && (
+                <StudioButton
+                  variant="secondary"
+                  size="sm"
+                  icon={<Film className="w-3.5 h-3.5 text-[#15803d]" aria-hidden="true" />}
+                  onClick={() => onExpandToLongVideo(job)}
+                  title="Turn this topic into a 5–30 minute chaptered horizontal/vertical YouTube project"
+                >
+                  Make 5–30m Long Video
+                </StudioButton>
+              )}
+            </div>
+          </div>
+        )}
 
         {/* Error Alert if Failed */}
         {job.lastError && (
@@ -370,6 +479,7 @@ export function ShortsDetailPanel({
               </p>
             </div>
           )}
+
         </div>
 
         {/* Segmented Sub-Inspector Tabs */}

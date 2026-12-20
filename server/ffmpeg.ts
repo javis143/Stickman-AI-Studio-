@@ -152,11 +152,11 @@ export async function encodeMp4FromH264Stream(options: {
     );
   }
 
-  args.push("-movflags", "+faststart", outputMp4Path);
+  args.push("-nostats", "-loglevel", "warning", "-movflags", "+faststart", outputMp4Path);
 
   const { stdout, stderr } = await execFileAsync("ffmpeg", args, {
-    timeout: 120000,
-    maxBuffer: 10 * 1024 * 1024,
+    timeout: 900000,
+    maxBuffer: 16 * 1024 * 1024,
   });
 
   if (!fs.existsSync(thumbnailPath)) {
@@ -220,11 +220,11 @@ export async function encodeMp4FromFrames(options: {
     );
   }
 
-  args.push("-movflags", "+faststart", outputMp4Path);
+  args.push("-nostats", "-loglevel", "warning", "-movflags", "+faststart", outputMp4Path);
 
   const { stdout, stderr } = await execFileAsync("ffmpeg", args, {
-    timeout: 180000,
-    maxBuffer: 10 * 1024 * 1024,
+    timeout: 900000,
+    maxBuffer: 16 * 1024 * 1024,
   });
 
   // Extract representative thumbnail frame (~18% into video)

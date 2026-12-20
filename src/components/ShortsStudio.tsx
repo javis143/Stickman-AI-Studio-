@@ -1,10 +1,13 @@
 import {
   Archive,
   CalendarClock,
+  ChevronDown,
   ChevronRight,
+  ChevronUp,
   Cloud,
   Download,
   Eye,
+  Film,
   HardDrive,
   LogIn,
   Pause,
@@ -14,10 +17,22 @@ import {
   Search,
   Settings2,
   ShieldCheck,
+  Sparkles,
+  TrendingUp,
   Upload,
 } from "lucide-react";
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { useFirebaseAuth } from "../contexts/FirebaseContext";
+import {
+  JAVI_AUDIENCE_DEMOGRAPHICS,
+  JAVI_CHANNEL_ANALYTICS,
+  JAVI_DEVICE_SPLIT,
+  JAVI_DISCOVERY_SOURCES,
+  JAVI_TOP_COUNTRIES,
+  TAILORED_NEXT_VIDEOS,
+  TOP_PERFORMING_SHORTS,
+  YPP_WATCH_HOUR_DEEP_DIVE_BLUEPRINT,
+} from "../data/channelPlaybook";
 import { isFirestoreOfflineError } from "../lib/firebase";
 import {
   isPersistableStatus,
@@ -196,7 +211,19 @@ function computeNextScheduleSummary(data: ShortsDashboardState): {
   };
 }
 
-export function ShortsStudio() {
+export function ShortsStudio({
+  onCreateLongVideo,
+  onLaunchProjectWizard,
+}: {
+  onCreateLongVideo?: () => void;
+  onLaunchProjectWizard?: (seed: {
+    presetId?: string;
+    topic?: string;
+    sourceText?: string;
+    name?: string;
+    durationSec?: number;
+  }) => void;
+} = {}) {
   const [data, setData] = useState<ShortsDashboardState | null>(null);
   const [loading, setLoading] = useState(true);
   const [mutating, setMutating] = useState(false);
@@ -208,6 +235,7 @@ export function ShortsStudio() {
   const [selectedVideoNum, setSelectedVideoNum] = useState<number>(1);
   const [mobileDetailOpen, setMobileDetailOpen] = useState(false);
   const [schedulePanelOpen, setSchedulePanelOpen] = useState(false);
+  const [benchmarksOpen, setBenchmarksOpen] = useState(false);
   const [previewModalOpen, setPreviewModalOpen] = useState(false);
   const [previewModalOnlyRendered, setPreviewModalOnlyRendered] =
     useState(false);
@@ -216,6 +244,9 @@ export function ShortsStudio() {
   const [timezoneDraft, setTimezoneDraft] = useState("Africa/Douala");
   const [slot1Draft, setSlot1Draft] = useState("10:00");
   const [slot2Draft, setSlot2Draft] = useState("18:00");
+  const [defaultDurationDraft, setDefaultDurationDraft] = useState<number>(45);
+  const [bulkDurationChoice, setBulkDurationChoice] = useState<string>("45");
+  const [customBulkSec, setCustomBulkSec] = useState<string>("75");
   const [avatarFailed, setAvatarFailed] = useState(false);
 
   const [confirmRegenJob, setConfirmRegenJob] = useState<ShortsVideoJob | null>(
@@ -360,12 +391,15 @@ export function ShortsStudio() {
     status: string;
     attempts: number;
     qaPassed: boolean;
+    targetDurationSec?: number;
     scenes?: unknown[];
     fileSizeBytes?: number | null;
   }) =>
     `${job.status}|${job.attempts}|${job.qaPassed}|${
-      Array.isArray(job.scenes) ? job.scenes.length : 0
-    }|${job.fileSizeBytes ?? 0}`;
+      job.targetDurationSec ?? 0
+    }|${Array.isArray(job.scenes) ? job.scenes.length : 0}|${
+      job.fileSizeBytes ?? 0
+    }`;
 
   const syncCompletedJobsToFirestore = useCallback(
     async (dashboardState: ShortsDashboardState, forceRetry = false) => {
@@ -477,6 +511,9 @@ export function ShortsStudio() {
           setTimezoneDraft(enriched.schedule.timezone);
           setSlot1Draft(enriched.schedule.slot1Time);
           setSlot2Draft(enriched.schedule.slot2Time);
+          const schedTarget = enriched.schedule.targetDurationSec || 45;
+          setDefaultDurationDraft(schedTarget);
+          setBulkDurationChoice(String(schedTarget));
         }
         if (
           user &&
@@ -590,6 +627,9 @@ export function ShortsStudio() {
           setTimezoneDraft(enriched.schedule.timezone);
           setSlot1Draft(enriched.schedule.slot1Time);
           setSlot2Draft(enriched.schedule.slot2Time);
+          const schedTarget = enriched.schedule.targetDurationSec || 45;
+          setDefaultDurationDraft(schedTarget);
+          setBulkDurationChoice(String(schedTarget));
           if (user && user.emailVerified && cloudReachable) {
             await syncCompletedJobsToFirestore(enriched, showNotice);
             if (!cloudSchedule && Date.now() >= cloudOfflineUntilRef.current) {
@@ -861,6 +901,67 @@ export function ShortsStudio() {
     }
   };
 
+  const handleChangeTargetDuration = async (
+    videoNumber: number,
+    targetDurationSec: number | "auto"
+  ) => {
+    setError(null);
+    setNotice(null);
+    setMutating(true);
+    try {
+      const res = await fetch(`/api/shorts/target-duration/${videoNumber}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ targetDurationSec }),
+      });
+      const json = (await res.json()) as ShortsDashboardState & {
+        error?: string;
+      };
+      if (!res.ok) throw new Error(json.error || "Failed to update video length.");
+      const enriched = await enrichStateWithVault(json);
+      syncPrevJobsSnapshot(enriched);
+      setData(enriched);
+      const updatedJob = enriched.jobs.find((j) => j.videoNumber === videoNumber);
+      const appliedSec = updatedJob?.targetDurationSec || 45;
+      setNotice(
+        `Video #${String(videoNumber).padStart(
+          2,
+          "0"
+        )} target length set to ${
+          targetDurationSec === "auto" ? `Auto (${appliedSec}s)` : `${appliedSec}s`
+        }. Click Generate to produce the updated script & MP4.`
+      );
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Failed to update video length."
+      );
+    } finally {
+      setMutating(false);
+    }
+  };
+
+  const handleExpandToLongVideo = useCallback(
+    (job: ShortsVideoJob) => {
+      if (!onLaunchProjectWizard) return;
+      const existingScriptText =
+        job.scenes.length > 0
+          ? `\n\nExisting Short Highlights to Expand:\n${job.scenes
+              .map((s) => `- ${s.title}: ${s.narration}`)
+              .join("\n")}`
+          : "";
+      onLaunchProjectWizard({
+        presetId: "youtube_deep_dive",
+        name: `${job.topic} (Long Deep-Dive)`,
+        topic: job.topic,
+        sourceText: `${job.description}${
+          job.researchSummary ? `\n\nResearch Notes:\n${job.researchSummary}` : ""
+        }${existingScriptText}`,
+        durationSec: 600,
+      });
+    },
+    [onLaunchProjectWizard]
+  );
+
   const handleDownloadMp4 = async (job: ShortsVideoJob, isAuto = false) => {
     if (!job.mp4Url && !job.vaultSaved) return;
     setError(null);
@@ -1062,6 +1163,12 @@ export function ShortsStudio() {
     setSelectedVideoNum(videoNumber);
     if (window.innerWidth < 1024) {
       setMobileDetailOpen(true);
+    } else {
+      setTimeout(() => {
+        document
+          .getElementById("shorts-detail-inspector")
+          ?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      }, 40);
     }
   };
 
@@ -1199,6 +1306,18 @@ export function ShortsStudio() {
               </StudioButton>
             )}
 
+            {onCreateLongVideo && (
+              <StudioButton
+                variant="secondary"
+                size="md"
+                icon={<Film className="w-4 h-4" aria-hidden="true" />}
+                onClick={onCreateLongVideo}
+                title="Create a 3–30 minute long-form explainer video"
+              >
+                Long Video (5–30m)
+              </StudioButton>
+            )}
+
             <StudioButton
               variant="secondary"
               size="md"
@@ -1249,7 +1368,7 @@ export function ShortsStudio() {
         {/* Collapsible Schedule & Character Settings Drawer */}
         {schedulePanelOpen && (
           <div className="pt-4 border-t border-[#e3e4df] flex flex-col lg:flex-row lg:items-end justify-between gap-4">
-            <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 flex-1">
+            <div className="grid grid-cols-1 sm:grid-cols-5 gap-3 flex-1">
               <div className="sm:col-span-2">
                 <label
                   htmlFor="shorts-tz"
@@ -1300,6 +1419,31 @@ export function ShortsStudio() {
                   className="min-h-[42px] w-full px-3 py-2 text-sm font-mono tabular-nums border border-[#e3e4df] rounded-lg bg-white text-[#121316] focus:outline-none focus:ring-2 focus:ring-[#15803d]"
                 />
               </div>
+              <div>
+                <label
+                  htmlFor="shorts-default-dur"
+                  className="block text-xs font-semibold text-[#4a4e57] mb-1"
+                >
+                  Queued Length
+                </label>
+                <select
+                  id="shorts-default-dur"
+                  value={defaultDurationDraft}
+                  onChange={(e) => setDefaultDurationDraft(Number(e.target.value))}
+                  title="Default duration applied to remaining unapproved videos when you click Save Schedule"
+                  className="min-h-[42px] w-full px-3 py-2 text-sm font-mono tabular-nums border border-[#e3e4df] rounded-lg bg-white text-[#121316] focus:outline-none focus:ring-2 focus:ring-[#15803d]"
+                >
+                  <option value={30}>30s Quick Short</option>
+                  <option value={45}>45s Short</option>
+                  <option value={60}>60s (1m)</option>
+                  <option value={90}>90s (1.5m)</option>
+                  <option value={120}>120s (2m)</option>
+                  <option value={180}>180s (3m)</option>
+                  <option value={300}>300s (5m)</option>
+                  <option value={480}>480s (8m)</option>
+                  <option value={600}>600s (10m)</option>
+                </select>
+              </div>
             </div>
 
             <div className="flex flex-wrap items-center gap-2 shrink-0">
@@ -1312,6 +1456,8 @@ export function ShortsStudio() {
                     timezone: timezoneDraft,
                     slot1Time: slot1Draft,
                     slot2Time: slot2Draft,
+                    targetDurationSec: defaultDurationDraft,
+                    applyDurationToQueued: true,
                   })
                 }
               >
@@ -1528,6 +1674,281 @@ export function ShortsStudio() {
         </div>
       </section>
 
+      {/* JAVIExplains Growth Playbook, Dec 2-16 Benchmarks & Next 3 Tailored Videos */}
+      <section className="bg-white border border-[#e3e4df] rounded-xl overflow-hidden">
+        <div className="px-4 sm:px-6 py-4 border-b border-[#e3e4df] flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3 bg-[#fafaf8]">
+          <div className="space-y-1 min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
+              <TrendingUp className="w-4 h-4 text-[#15803d] shrink-0" aria-hidden="true" />
+              <h2 className="text-sm sm:text-base font-display font-semibold text-[#121316]">
+                {JAVI_CHANNEL_ANALYTICS.channelName} Growth Playbook ({JAVI_CHANNEL_ANALYTICS.periodLabel})
+              </h2>
+            </div>
+            <p className="text-xs font-mono tabular-nums text-[#4a4e57]">
+              {JAVI_CHANNEL_ANALYTICS.views.toLocaleString()} views ·{" "}
+              {JAVI_CHANNEL_ANALYTICS.engagedViews.toLocaleString()} engaged ·{" "}
+              {JAVI_CHANNEL_ANALYTICS.watchHours}h watch time ·{" "}
+              {JAVI_CHANNEL_ANALYTICS.avgViewDuration} avg view · +
+              {JAVI_CHANNEL_ANALYTICS.subscribersNet} subs ·{" "}
+              {JAVI_CHANNEL_ANALYTICS.newViewerPct}% new viewers ·{" "}
+              {JAVI_CHANNEL_ANALYTICS.ctrPercent}% CTR
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {onLaunchProjectWizard && (
+              <StudioButton
+                variant="accent"
+                size="sm"
+                icon={<Film className="w-3.5 h-3.5" aria-hidden="true" />}
+                onClick={() =>
+                  onLaunchProjectWizard({
+                    presetId: YPP_WATCH_HOUR_DEEP_DIVE_BLUEPRINT.presetId,
+                    name: YPP_WATCH_HOUR_DEEP_DIVE_BLUEPRINT.name,
+                    topic: YPP_WATCH_HOUR_DEEP_DIVE_BLUEPRINT.topic,
+                    sourceText: YPP_WATCH_HOUR_DEEP_DIVE_BLUEPRINT.sourceNotes,
+                    durationSec: YPP_WATCH_HOUR_DEEP_DIVE_BLUEPRINT.durationSec,
+                  })
+                }
+                title="Create a 6-minute long-form video combining your top Shorts topics to build YPP watch hours faster"
+              >
+                Launch 6-Min Watch-Hour Video
+              </StudioButton>
+            )}
+            <StudioButton
+              variant="secondary"
+              size="sm"
+              aria-expanded={benchmarksOpen}
+              icon={
+                benchmarksOpen ? (
+                  <ChevronUp className="w-3.5 h-3.5" aria-hidden="true" />
+                ) : (
+                  <ChevronDown className="w-3.5 h-3.5" aria-hidden="true" />
+                )
+              }
+              onClick={() => setBenchmarksOpen((v) => !v)}
+              title="View Top 5 performing Shorts and YouTube Partner Program (YPP) growth rules"
+            >
+              {benchmarksOpen ? "Hide Top 5 & Rules" : "Top 5 & YPP Plan"}
+            </StudioButton>
+          </div>
+        </div>
+
+        {/* 3 Tailored Next Shorts Ideas */}
+        <div className="grid grid-cols-1 lg:grid-cols-3 divide-y lg:divide-y-0 lg:divide-x divide-[#e3e4df]">
+          {TAILORED_NEXT_VIDEOS.map((idea) => {
+            const queueMatch = data.jobs.find(
+              (j) => j.videoNumber === idea.queueVideoNumber
+            );
+            return (
+              <div
+                key={idea.id}
+                className="p-4 sm:p-5 flex flex-col justify-between gap-3 hover:bg-[#fafaf8]/70 transition-colors"
+              >
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between gap-2 text-[11px] font-mono text-[#15803d] font-semibold">
+                    <span>
+                      Queue #{String(idea.queueVideoNumber).padStart(2, "0")} ·{" "}
+                      {queueMatch?.status === "ready_to_download" ||
+                      queueMatch?.status === "approved"
+                        ? "MP4 Ready"
+                        : "Ready to Produce"}
+                    </span>
+                    <span className="text-[#6e737d] font-sans font-normal truncate">
+                      {idea.teasesOrBuildsOn[0]}
+                    </span>
+                  </div>
+                  <h3 className="text-sm font-display font-semibold text-[#121316] leading-snug">
+                    {idea.title}
+                  </h3>
+                  <p className="text-xs text-[#4a4e57] leading-relaxed">
+                    {idea.summary}
+                  </p>
+                  <div className="p-2 rounded-md bg-[#fafaf8] border border-[#e3e4df] text-[11px] text-[#33363d]">
+                    <span className="font-semibold text-[#121316]">
+                      1–2s Hook:
+                    </span>{" "}
+                    &ldquo;{idea.openingHook}&rdquo;
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2 pt-1">
+                  <StudioButton
+                    variant="primary"
+                    size="sm"
+                    onClick={() => openVideoInspector(idea.queueVideoNumber)}
+                    title={`Select Video #${idea.queueVideoNumber} in the queue to inspect its script, VidIQ tags, and pinned comment`}
+                  >
+                    Open #{String(idea.queueVideoNumber).padStart(2, "0")} in Queue
+                  </StudioButton>
+                  {onLaunchProjectWizard && (
+                    <StudioButton
+                      variant="secondary"
+                      size="sm"
+                      icon={<Sparkles className="w-3.5 h-3.5" aria-hidden="true" />}
+                      onClick={() =>
+                        onLaunchProjectWizard({
+                          presetId: idea.presetId,
+                          name: idea.title,
+                          topic: idea.topicPrompt,
+                          sourceText: idea.sourceNotes,
+                          durationSec: idea.recommendedDurationSec,
+                        })
+                      }
+                      title="Open in custom Studio editor with pre-written hook and series notes"
+                    >
+                      Custom Edit
+                    </StudioButton>
+                  )}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+
+        {/* Collapsible Top 5 Benchmarks & YPP Growth Strategy */}
+        {benchmarksOpen && (
+          <div className="border-t border-[#e3e4df] p-4 sm:p-5 bg-[#fafaf8]/60 space-y-4">
+            <div className="grid grid-cols-1 xl:grid-cols-12 gap-4">
+              <div className="xl:col-span-7 bg-white border border-[#e3e4df] rounded-lg overflow-hidden">
+                <div className="px-3.5 py-2.5 border-b border-[#e3e4df] text-xs font-semibold text-[#121316]">
+                  Top 5 Performing Shorts (Dec 2–16, 2026)
+                </div>
+                <div className="divide-y divide-[#e3e4df]">
+                  {TOP_PERFORMING_SHORTS.map((item) => (
+                    <div
+                      key={item.youtubeId}
+                      className="px-3.5 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs"
+                    >
+                      <div className="min-w-0">
+                        <div className="font-semibold text-[#121316] truncate">
+                          {item.title}
+                        </div>
+                        <div className="text-[11px] text-[#6e737d]">
+                          {item.takeaway}
+                        </div>
+                      </div>
+                      <div className="font-mono tabular-nums text-[11px] text-[#33363d] shrink-0">
+                        {item.views.toLocaleString()} views · {item.watchHours}h ·{" "}
+                        <span className="font-semibold text-[#15803d]">
+                          {item.avgViewDuration} avg
+                        </span>{" "}
+                        · +{item.subscribersGained} sub
+                        {item.subscribersGained === 1 ? "" : "s"}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              <div className="xl:col-span-5 bg-white border border-[#e3e4df] rounded-lg p-3.5 space-y-2.5 text-xs">
+                <div className="font-semibold text-[#121316]">
+                  Active Script &amp; Metadata Rules (Path to YPP: 1,000 Subs · 10M Shorts / 4,000 Watch Hrs)
+                </div>
+                <ul className="space-y-1.5 text-[#4a4e57] leading-relaxed list-disc pl-4">
+                  <li>
+                    <span className="font-semibold text-[#121316]">1–2s Opening Hook:</span>{" "}
+                    All new scripts open in &le;9 words on the core visual mystery (no slow intros), modeled on Series Batteries (0:21 avg retention).
+                  </li>
+                  <li>
+                    <span className="font-semibold text-[#121316]">Mini-Series Teaser Endings:</span>{" "}
+                    Closing beats tease the next component (like What Does a Relay Do?, +3 subs) to convert 99.75% new viewers into subscribers.
+                  </li>
+                  <li>
+                    <span className="font-semibold text-[#121316]">Pinned Comment Cross-Links:</span>{" "}
+                    First comments ask a quick question and point viewers to the connected Short (Part 1 &harr; Part 2 &harr; Part 3).
+                  </li>
+                  <li>
+                    <span className="font-semibold text-[#121316]">Mobile-First &amp; Global Clarity:</span>{" "}
+                    81.73% mobile safe-zone captions (larger, centered high-contrast text) + jargon-free international English for viewers across 10+ top countries.
+                  </li>
+                </ul>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+              <div className="bg-white border border-[#e3e4df] rounded-lg p-3.5 space-y-2 text-xs">
+                <div className="font-semibold text-[#121316]">
+                  Discovery Sources (Dec 2–16)
+                </div>
+                <div className="space-y-1.5">
+                  {JAVI_DISCOVERY_SOURCES.map((d) => (
+                    <div key={d.source} className="space-y-0.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-medium text-[#121316]">{d.source}</span>
+                        <span className="font-mono tabular-nums text-[11px] text-[#33363d]">
+                          {d.sharePct}% · {d.views.toLocaleString()}
+                        </span>
+                      </div>
+                      <div className="text-[11px] text-[#6e737d]">{d.note}</div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              <div className="bg-white border border-[#e3e4df] rounded-lg p-3.5 space-y-2 text-xs">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-semibold text-[#121316]">
+                    Audience ({JAVI_AUDIENCE_DEMOGRAPHICS.malePct}% M · {JAVI_AUDIENCE_DEMOGRAPHICS.femalePct}% F)
+                  </span>
+                  <span className="font-mono tabular-nums text-[11px] text-[#15803d] font-semibold">
+                    Best: 13–17 (0:23 · 65.29%)
+                  </span>
+                </div>
+                <div className="space-y-1">
+                  {JAVI_AUDIENCE_DEMOGRAPHICS.segments.map((seg) => (
+                    <div
+                      key={seg.label}
+                      className="flex items-center justify-between gap-2 text-[11px]"
+                    >
+                      <span className="text-[#33363d]">{seg.label}</span>
+                      <span className="font-mono tabular-nums text-[#33363d]">
+                        {seg.sharePct}% ·{" "}
+                        <span className={seg.avgDuration === "0:23" ? "font-semibold text-[#15803d]" : ""}>
+                          {seg.avgDuration}
+                        </span>
+                      </span>
+                    </div>
+                  ))}
+                  <div className="pt-1 text-[11px] text-[#6e737d]">
+                    Female top groups: {JAVI_AUDIENCE_DEMOGRAPHICS.femaleHighlight}
+                  </div>
+                </div>
+              </div>
+
+              <div className="bg-white border border-[#e3e4df] rounded-lg p-3.5 space-y-2 text-xs">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-semibold text-[#121316]">
+                    Devices &amp; Top Countries
+                  </span>
+                  <span className="font-mono tabular-nums text-[11px] text-[#15803d] font-semibold">
+                    81.73% Mobile
+                  </span>
+                </div>
+                <div className="font-mono tabular-nums text-[11px] text-[#33363d] leading-relaxed">
+                  {JAVI_DEVICE_SPLIT.map((dev, idx) => (
+                    <span key={dev.device}>
+                      {idx > 0 ? " · " : ""}
+                      {dev.device} {dev.sharePct}%
+                    </span>
+                  ))}
+                </div>
+                <div className="pt-1 border-t border-[#e3e4df] grid grid-cols-2 gap-x-3 gap-y-1 text-[11px]">
+                  {JAVI_TOP_COUNTRIES.map((c) => (
+                    <div key={c.country} className="flex items-center justify-between gap-1">
+                      <span className="text-[#4a4e57] truncate">{c.country}</span>
+                      <span className="font-mono tabular-nums text-[#121316] shrink-0">
+                        {c.sharePct.toFixed(2)}%
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+      </section>
+
       {/* Today's Scheduled Pair — Unified Split Surface (No Card-in-Card Nesting) */}
       <section className="bg-white border border-[#e3e4df] rounded-xl overflow-hidden">
         <div className="px-4 sm:px-6 py-4 border-b border-[#e3e4df] flex flex-wrap items-center justify-between gap-2">
@@ -1726,14 +2147,87 @@ export function ShortsStudio() {
         {/* Left: Numbered 1–60 Production Queue */}
         <section className="lg:col-span-7 bg-white border border-[#e3e4df] rounded-xl overflow-hidden">
           <div className="p-4 sm:p-5 border-b border-[#e3e4df] space-y-3.5">
-            <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h2 className="text-base font-display font-semibold text-[#121316]">
                   Production Queue (Videos 01–60)
                 </h2>
                 <p className="text-xs text-[#6e737d]">
-                  Select any topic to inspect its script, 9:16 video preview, quality audit, or download.
+                  Set length per video right in the table or apply a target length to all unapproved videos below.
                 </p>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 bg-[#fafaf8] border border-[#e3e4df] rounded-lg px-2.5 py-1.5">
+                <label
+                  htmlFor="queue-bulk-duration"
+                  className="text-xs font-semibold text-[#121316] whitespace-nowrap"
+                >
+                  All 60 Length:
+                </label>
+                <select
+                  id="queue-bulk-duration"
+                  value={bulkDurationChoice}
+                  disabled={mutating || isBusy}
+                  onChange={(e) => setBulkDurationChoice(e.target.value)}
+                  className="min-h-[32px] px-2 py-1 text-xs font-mono font-semibold text-[#121316] bg-white border border-[#e3e4df] rounded-md cursor-pointer focus:outline-none focus:ring-2 focus:ring-[#15803d]"
+                >
+                  <option value="auto">Auto (32–46s)</option>
+                  <option value="30">30s (Quick)</option>
+                  <option value="45">45s (Short)</option>
+                  <option value="60">60s (1 min)</option>
+                  <option value="90">90s (1.5 min)</option>
+                  <option value="120">120s (2 min)</option>
+                  <option value="180">180s (3 min)</option>
+                  <option value="300">300s (5 min)</option>
+                  <option value="480">480s (8 min)</option>
+                  <option value="600">600s (10 min)</option>
+                  <option value="custom">Custom (30–600s)…</option>
+                </select>
+                {bulkDurationChoice === "custom" && (
+                  <div className="inline-flex items-center gap-1">
+                    <input
+                      type="number"
+                      min={30}
+                      max={600}
+                      step={5}
+                      value={customBulkSec}
+                      onChange={(e) => setCustomBulkSec(e.target.value)}
+                      aria-label="Custom duration in seconds for all unapproved videos"
+                      className="w-16 min-h-[32px] px-2 py-1 text-xs font-mono font-semibold text-[#121316] bg-white border border-[#e3e4df] rounded-md focus:outline-none focus:ring-2 focus:ring-[#15803d]"
+                    />
+                    <span className="text-xs font-mono text-[#6e737d]">s</span>
+                  </div>
+                )}
+                <StudioButton
+                  variant="secondary"
+                  size="sm"
+                  disabled={mutating || isBusy}
+                  onClick={() => {
+                    if (bulkDurationChoice === "auto") {
+                      handleSchedulePatch({
+                        targetDurationSec: "auto",
+                        applyDurationToQueued: true,
+                      });
+                      return;
+                    }
+                    const parsed =
+                      bulkDurationChoice === "custom"
+                        ? Number(customBulkSec)
+                        : Number(bulkDurationChoice);
+                    const clamped = Math.max(
+                      30,
+                      Math.min(600, Number.isFinite(parsed) ? Math.round(parsed) : 45)
+                    );
+                    setDefaultDurationDraft(clamped);
+                    handleSchedulePatch({
+                      targetDurationSec: clamped,
+                      applyDurationToQueued: true,
+                    });
+                  }}
+                  title="Apply this target length to all unapproved videos in the 60-video queue (approved videos stay locked)"
+                >
+                  Apply to Unapproved
+                </StudioButton>
               </div>
             </div>
 
@@ -1861,12 +2355,59 @@ export function ShortsStudio() {
                               compact
                             />
                           </td>
-                          <td className="py-3 px-2 text-right font-mono tabular-nums text-[#4a4e57] whitespace-nowrap align-top">
-                            {job.durationSec
-                              ? `${job.durationSec.toFixed(1)}s · ${formatBytes(
-                                  job.fileSizeBytes
-                                )}`
-                              : `9:16 · ~${job.targetDurationSec || 45}s`}
+                          <td
+                            className="py-2.5 px-2 text-right font-mono tabular-nums text-[#4a4e57] whitespace-nowrap align-top"
+                            onClick={(e) => e.stopPropagation()}
+                          >
+                            {job.status !== "approved" ? (
+                              <div className="inline-flex flex-col items-end gap-0.5">
+                                <select
+                                  aria-label={`Target length for Video #${String(job.videoNumber).padStart(2, "0")}`}
+                                  value={job.targetDurationSec || 45}
+                                  disabled={mutating || isBusy}
+                                  onChange={(e) => {
+                                    const val = e.target.value;
+                                    handleChangeTargetDuration(
+                                      job.videoNumber,
+                                      val === "auto" ? "auto" : Number(val)
+                                    );
+                                  }}
+                                  title="Choose video length (30s to 10 min)"
+                                  className="min-h-[28px] px-1.5 py-0.5 text-[11px] font-mono font-semibold text-[#121316] bg-white hover:bg-[#fafaf8] border border-[#e3e4df] rounded cursor-pointer focus:outline-none focus:ring-2 focus:ring-[#15803d]"
+                                >
+                                  {![30, 45, 60, 90, 120, 180, 300, 480, 600].includes(
+                                    job.targetDurationSec || 45
+                                  ) && (
+                                    <option value={job.targetDurationSec || 45}>
+                                      {job.targetDurationSec}s
+                                    </option>
+                                  )}
+                                  <option value="auto">Auto</option>
+                                  <option value={30}>30s</option>
+                                  <option value={45}>45s</option>
+                                  <option value={60}>60s (1m)</option>
+                                  <option value={90}>90s (1.5m)</option>
+                                  <option value={120}>120s (2m)</option>
+                                  <option value={180}>180s (3m)</option>
+                                  <option value={300}>300s (5m)</option>
+                                  <option value={480}>480s (8m)</option>
+                                  <option value={600}>600s (10m)</option>
+                                </select>
+                                {job.durationSec && (
+                                  <span className="text-[10px] text-[#6e737d]">
+                                    {job.durationSec.toFixed(1)}s · {formatBytes(job.fileSizeBytes)}
+                                  </span>
+                                )}
+                              </div>
+                            ) : (
+                              <span>
+                                {job.durationSec
+                                  ? `${job.durationSec.toFixed(1)}s · ${formatBytes(
+                                      job.fileSizeBytes
+                                    )}`
+                                  : `9:16 · ~${job.targetDurationSec || 45}s`}
+                              </span>
+                            )}
                           </td>
                           <td
                             className="py-2.5 pl-2 pr-4 text-right whitespace-nowrap align-top"
@@ -1966,17 +2507,55 @@ export function ShortsStudio() {
                         </div>
                       </div>
 
-                      <div className="flex items-center justify-between gap-2 text-xs">
-                        <span className="font-mono tabular-nums text-[#6e737d] truncate">
-                          {job.durationSec
-                            ? `${job.durationSec.toFixed(1)}s · ${formatBytes(
-                                job.fileSizeBytes
-                              )}`
-                            : `~${job.targetDurationSec || 45}s · Javi & ${
-                                job.companionName ||
-                                (job.videoNumber % 2 === 0 ? "Maya" : "Alex")
-                              }`}
-                        </span>
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                        <div
+                          className="flex items-center gap-2 min-w-0"
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          {job.status !== "approved" ? (
+                            <select
+                              aria-label={`Target length for Video #${String(job.videoNumber).padStart(2, "0")}`}
+                              value={job.targetDurationSec || 45}
+                              disabled={mutating || isBusy}
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                handleChangeTargetDuration(
+                                  job.videoNumber,
+                                  val === "auto" ? "auto" : Number(val)
+                                );
+                              }}
+                              className="min-h-[30px] px-2 py-0.5 text-xs font-mono font-semibold text-[#121316] bg-white border border-[#e3e4df] rounded cursor-pointer focus:outline-none focus:ring-2 focus:ring-[#15803d]"
+                            >
+                              {![30, 45, 60, 90, 120, 180, 300, 480, 600].includes(
+                                job.targetDurationSec || 45
+                              ) && (
+                                <option value={job.targetDurationSec || 45}>
+                                  {job.targetDurationSec}s
+                                </option>
+                              )}
+                              <option value="auto">Auto</option>
+                              <option value={30}>30s</option>
+                              <option value={45}>45s</option>
+                              <option value={60}>60s (1m)</option>
+                              <option value={90}>90s (1.5m)</option>
+                              <option value={120}>120s (2m)</option>
+                              <option value={180}>180s (3m)</option>
+                              <option value={300}>300s (5m)</option>
+                              <option value={480}>480s (8m)</option>
+                              <option value={600}>600s (10m)</option>
+                            </select>
+                          ) : null}
+                          <span className="font-mono tabular-nums text-[#6e737d] truncate">
+                            {job.durationSec
+                              ? `${job.durationSec.toFixed(1)}s · ${formatBytes(
+                                  job.fileSizeBytes
+                                )}`
+                              : `Javi & ${
+                                  job.companionName ||
+                                  (job.videoNumber % 2 === 0 ? "Maya" : "Alex")
+                                }`}
+                          </span>
+                        </div>
 
                         <div
                           className="flex items-center gap-1.5 shrink-0"
@@ -2033,7 +2612,10 @@ export function ShortsStudio() {
         </section>
 
         {/* Desktop Pinned Video Detail Inspector */}
-        <aside className="hidden lg:block lg:col-span-5 lg:sticky lg:top-20 bg-white border border-[#e3e4df] rounded-xl overflow-hidden max-h-[calc(100vh-6rem)]">
+        <aside
+          id="shorts-detail-inspector"
+          className="hidden lg:block lg:col-span-5 lg:sticky lg:top-20 bg-white border border-[#e3e4df] rounded-xl overflow-hidden max-h-[calc(100vh-6rem)]"
+        >
           {selectedJob && (
             <ShortsDetailPanel
               job={selectedJob}
@@ -2045,6 +2627,8 @@ export function ShortsStudio() {
               onApprove={handleApproveVideo}
               onDownloadMp4={handleDownloadMp4}
               onRestoreMp4={handleRestoreMp4}
+              onChangeTargetDuration={handleChangeTargetDuration}
+              onExpandToLongVideo={onLaunchProjectWizard ? handleExpandToLongVideo : undefined}
               onOpenTheater={openTheaterModal}
             />
           )}
@@ -2077,6 +2661,8 @@ export function ShortsStudio() {
               onApprove={handleApproveVideo}
               onDownloadMp4={handleDownloadMp4}
               onRestoreMp4={handleRestoreMp4}
+              onChangeTargetDuration={handleChangeTargetDuration}
+              onExpandToLongVideo={onLaunchProjectWizard ? handleExpandToLongVideo : undefined}
               onOpenTheater={openTheaterModal}
               onCloseMobile={() => setMobileDetailOpen(false)}
             />

@@ -128,7 +128,7 @@ export const SHORTS_TOPICS_60: ShortsTopicSeed[] = [
   { videoNumber: 9, topic: "AC vs DC: What’s the Difference?", fileSlug: "AC_vs_DC", description: "Comparing steady one-direction DC battery flow against alternating AC grid electricity." },
   { videoNumber: 10, topic: "Why Do Batteries Have Positive and Negative Terminals?", fileSlug: "Battery_Terminals", description: "How chemical potential pushes electrons out of the negative terminal toward the positive terminal." },
   { videoNumber: 11, topic: "What Happens When Batteries Are Connected in Series?", fileSlug: "Batteries_Series", description: "Why chaining batteries end-to-end adds their voltages together while keeping capacity the same." },
-  { videoNumber: 12, topic: "What Happens When Batteries Are Connected in Parallel?", fileSlug: "Batteries_Parallel", description: "Why wiring positive-to-positive doubles runtime capacity while keeping voltage unchanged." },
+  { videoNumber: 12, topic: "What Happens When You Connect Batteries in Parallel Instead of Series?", fileSlug: "Batteries_Parallel", description: "Part 2 follow-up to Series Batteries: wiring positive-to-positive keeps voltage steady while doubling runtime capacity." },
   { videoNumber: 13, topic: "Why Do Wires Have Different Thicknesses?", fileSlug: "Wire_Thicknesses", description: "Why thicker copper carries high current safely with lower resistance and less heating." },
   { videoNumber: 14, topic: "Why Do Electronics Get Hot?", fileSlug: "Why_Electronics_Hot", description: "How electrical resistance turns moving electrons into wasted thermal energy inside chips and wires." },
   { videoNumber: 15, topic: "How Does a Phone Charge Its Battery?", fileSlug: "Phone_Battery_Charging", description: "How a charger regulates voltage and constant-current/constant-voltage stages inside lithium cells." },
@@ -165,9 +165,9 @@ export const SHORTS_TOPICS_60: ShortsTopicSeed[] = [
   { videoNumber: 46, topic: "Why Does Ice Float on Water?", fileSlug: "Why_Ice_Floats", description: "How hydrogen bonds lock ice molecules into an open lattice that is less dense than liquid water." },
   { videoNumber: 47, topic: "How Does Sound Travel?", fileSlug: "How_Sound_Travels", description: "How vibrating objects create chain-reaction compression waves through air, liquids, and solids." },
   { videoNumber: 48, topic: "Why Can’t We Hear Sound in Space?", fileSlug: "No_Sound_In_Space", description: "Why vacuum has too few molecules to bump together and carry mechanical pressure waves." },
-  { videoNumber: 49, topic: "Why Do Shadows Change During the Day?", fileSlug: "Why_Shadows_Change", description: "How Earth’s rotation shifts the Sun’s angle, stretching and shrinking shadow length." },
-  { videoNumber: 50, topic: "How Does a Rainbow Form?", fileSlug: "How_Rainbow_Forms", description: "How raindrops bend, reflect, and split white sunlight into separate color wavelengths." },
-  { videoNumber: 51, topic: "Why Does a Balloon Stick to a Wall?", fileSlug: "Static_Balloon_Wall", description: "How static friction steals electrons and induces an opposite surface attraction on the wall." },
+  { videoNumber: 49, topic: "How Wireless Chargers Send Power Through Thin Air Without Any Wires", fileSlug: "Wireless_Charging_Power", description: "Builds on Wi-Fi & Power Bank Shorts: how twin copper induction coils beam energy across an air gap to charge your phone." },
+  { videoNumber: 50, topic: "What Is Actually Inside Your Phone Charger Brick?", fileSlug: "Phone_Charger_Teardown", description: "Connects Diodes, Electronics Heat, and Power Banks: how four tiny parts step 230V AC safely down to 5V USB." },
+  { videoNumber: 51, topic: "What Happens If One Battery Dies in Series vs Parallel?", fileSlug: "Battery_Failure_Series_Parallel", description: "Part 3 battery series follow-up: why one dead cell kills a series string—or drains healthy neighbors in parallel." },
   { videoNumber: 52, topic: "Why Does Lightning Happen?", fileSlug: "Why_Lightning_Happens", description: "How storm-cloud static buildup ionizes air to discharge a giant high-voltage spark." },
   { videoNumber: 53, topic: "What Is Artificial Intelligence?", fileSlug: "What_Is_AI", description: "How software learns patterns from large datasets to recognize images, language, and predictions." },
   { videoNumber: 54, topic: "How Does a QR Code Work?", fileSlug: "How_QR_Code_Works", description: "How finder squares and black-and-white grid modules store error-corrected URLs and text." },
@@ -269,15 +269,15 @@ export function getAdaptiveTargetDurationSec(
   ];
 
   if (deepKeywords.some((kw) => text.includes(kw))) {
-    // Rich multi-step mechanism: 50-58s (within 1 min)
-    return 50 + (videoNumber % 4) * 2;
+    // Tight multi-step mechanism tuned for 55%+ completion (>0:21 avg view duration): 40-46s
+    return 40 + (videoNumber % 4) * 2;
   }
   if (conciseKeywords.some((kw) => text.includes(kw))) {
-    // Crisp single-concept explanation: 34-40s
-    return 34 + (videoNumber % 4) * 2;
+    // Snappy single-concept explanation: 32-38s
+    return 32 + (videoNumber % 4) * 2;
   }
-  // Balanced conceptual breakdown: 42-48s
-  return 42 + (videoNumber % 4) * 2;
+  // Balanced conceptual breakdown: 36-42s
+  return 36 + (videoNumber % 4) * 2;
 }
 
 export function formatShortsFilename(videoNumber: number, fileSlug: string): string {

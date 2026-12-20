@@ -132,7 +132,7 @@
         "researchSummary": { "type": "string", "maxLength": 4000 },
         "scenes": {
           "type": "array",
-          "description": "Bounded storyboard scene plans (max 8 scenes, no binary payloads)."
+          "description": "Bounded storyboard scene plans (max 26 scenes, no binary payloads)."
         },
         "durationSec": { "type": "number" },
         "width": { "type": "integer" },
@@ -207,11 +207,11 @@
         "captionsEnabled": { "type": "boolean" },
         "scenes": {
           "type": "array",
-          "description": "Bounded storyboard scenes (max 24 scenes)."
+          "description": "Bounded storyboard scenes (max 50 scenes)."
         },
         "captions": {
           "type": "array",
-          "description": "Bounded caption cues (max 120 cues)."
+          "description": "Bounded caption cues (max 450 cues)."
         },
         "researchSummary": { "type": "string", "maxLength": 4000 },
         "renderStatus": {

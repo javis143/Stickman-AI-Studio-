@@ -122,12 +122,12 @@ service cloud.firestore {
         isOptionalString(data, 'scriptTitle', 200) &&
         isOptionalString(data, 'hookSummary', 600) &&
         isOptionalString(data, 'researchSummary', 4000) &&
-        data.scenes is list && data.scenes.size() <= 8 &&
+        data.scenes is list && data.scenes.size() <= 26 &&
         (data.scenes.size() == 0 || (
           data.scenes[0] is map &&
           data.scenes[0].id is string && data.scenes[0].id.size() <= 64 &&
           data.scenes[0].title is string && data.scenes[0].title.size() <= 160 &&
-          data.scenes[0].narration is string && data.scenes[0].narration.size() <= 600
+          data.scenes[0].narration is string && data.scenes[0].narration.size() <= 1200
         )) &&
         isOptionalNumber(data, 'durationSec') &&
         isOptionalNumber(data, 'width') &&
@@ -190,13 +190,13 @@ service cloud.firestore {
         data.musicVolume is number && data.musicVolume >= 0 && data.musicVolume <= 1 &&
         data.captionStyle is string && data.captionStyle.size() <= 40 &&
         data.captionsEnabled is bool &&
-        data.scenes is list && data.scenes.size() <= 24 &&
+        data.scenes is list && data.scenes.size() <= 50 &&
         (data.scenes.size() == 0 || (
           data.scenes[0] is map &&
           data.scenes[0].id is string && data.scenes[0].id.size() <= 64 &&
           data.scenes[0].title is string && data.scenes[0].title.size() <= 160
         )) &&
-        data.captions is list && data.captions.size() <= 120 &&
+        data.captions is list && data.captions.size() <= 450 &&
         (data.captions.size() == 0 || (
           data.captions[0] is map &&
           data.captions[0].text is string && data.captions[0].text.size() <= 400

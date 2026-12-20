@@ -104,11 +104,11 @@ export const DIRTY_DOZEN_PAYLOADS: DirtyDozenScenario[] = [
   },
   {
     id: 11,
-    name: "Oversized scenes array exceeding 8-scene bound",
+    name: "Oversized scenes array exceeding 26-scene bound",
     operation: "create",
     path: "/users/userA/shorts/v_01",
     auth: { uid: "userA", emailVerified: true },
-    payload: { ownerId: "userA", scenes: new Array(10).fill({ id: "s" }) },
+    payload: { ownerId: "userA", scenes: new Array(30).fill({ id: "s" }) },
     expected: "PERMISSION_DENIED",
   },
   {

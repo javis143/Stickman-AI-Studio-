@@ -10,18 +10,21 @@ import {
   ALLOWED_VOICES,
   type AuditProjectInput,
   clearAgentQueueHistory,
+  extendStoryboardScenes,
   extractApiError,
+  fetchVidIqTrendingSeo,
+  generateStoryboardPlan,
   getAgentMonitorSnapshot,
   refreshAgentPoolKeys,
   resetAgentPoolCooldowns,
   rotateAgentPoolSlot,
   runGeneralManagerVerifyAndRepair,
   runImageAgent,
-  runResearchAgent,
   runVoiceAgent,
   runWithAiPool,
   sanitizeSvgMarkup,
   updateAgentSlotBudget,
+  type VidIqTrendingSeoResult,
 } from "./server/agents.ts";
 import {
   encodeMp4FromFrames,
@@ -37,6 +40,7 @@ import {
   startShortsDailyScheduler,
 } from "./server/shortsPipeline.ts";
 import {
+  getAdaptiveTargetDurationSec,
   getShortMp4DiskPath,
   loadShortsState,
   saveShortsState,
@@ -355,6 +359,8 @@ async function createApp() {
         slot1Time?: unknown;
         slot2Time?: unknown;
         characterApproved?: unknown;
+        targetDurationSec?: unknown;
+        applyDurationToQueued?: unknown;
       };
       const state = loadShortsState();
 
@@ -375,6 +381,60 @@ async function createApp() {
 
       if (typeof body.characterApproved === "boolean") {
         state.schedule.characterApproved = body.characterApproved;
+      }
+
+      if (
+        body.targetDurationSec === "auto" ||
+        body.targetDurationSec === 0
+      ) {
+        state.schedule.targetDurationSec = 45;
+        if (body.applyDurationToQueued === true) {
+          for (const job of state.jobs) {
+            if (job.status !== "approved") {
+              job.targetDurationSec = getAdaptiveTargetDurationSec(
+                job.videoNumber,
+                job.topic,
+                job.description
+              );
+              if (
+                job.status === "script_generated" ||
+                job.status === "scenes_generated" ||
+                job.status === "failed"
+              ) {
+                job.scenes = [];
+                job.status = "queued";
+                job.lastError = null;
+              }
+              job.updatedAt = new Date().toISOString();
+            }
+          }
+        }
+      } else if (
+        typeof body.targetDurationSec === "number" &&
+        Number.isFinite(body.targetDurationSec)
+      ) {
+        const clampedTarget = Math.max(
+          30,
+          Math.min(600, Math.round(body.targetDurationSec))
+        );
+        state.schedule.targetDurationSec = clampedTarget;
+        if (body.applyDurationToQueued === true) {
+          for (const job of state.jobs) {
+            if (job.status !== "approved") {
+              job.targetDurationSec = clampedTarget;
+              if (
+                job.status === "script_generated" ||
+                job.status === "scenes_generated" ||
+                job.status === "failed"
+              ) {
+                job.scenes = [];
+                job.status = "queued";
+                job.lastError = null;
+              }
+              job.updatedAt = new Date().toISOString();
+            }
+          }
+        }
       }
 
       if (typeof body.timezone === "string" && body.timezone.trim()) {
@@ -414,6 +474,55 @@ async function createApp() {
             : "Failed to update Shorts schedule.",
       });
     }
+  });
+
+  app.post("/api/shorts/target-duration/:videoNumber", (req, res) => {
+    const videoNumber = Number(req.params.videoNumber);
+    if (!Number.isInteger(videoNumber) || videoNumber < 1 || videoNumber > 60) {
+      res.status(400).json({ error: "Video number must be between 1 and 60." });
+      return;
+    }
+
+    const body = (req.body || {}) as { targetDurationSec?: unknown };
+    const isAuto = body.targetDurationSec === "auto" || body.targetDurationSec === 0;
+    const nextSec = Number(body.targetDurationSec);
+    if (!isAuto && (!Number.isFinite(nextSec) || nextSec < 30 || nextSec > 600)) {
+      res.status(400).json({
+        error: "Target duration for queue videos must be between 30 and 600 seconds (10 minutes).",
+      });
+      return;
+    }
+
+    const state = loadShortsState();
+    const job = state.jobs.find((j) => j.videoNumber === videoNumber);
+    if (!job) {
+      res.status(404).json({ error: "Video not found." });
+      return;
+    }
+    if (job.status === "approved") {
+      res.status(400).json({
+        error: "Approved videos are locked; select an unapproved video to adjust duration.",
+      });
+      return;
+    }
+
+    job.targetDurationSec = isAuto
+      ? getAdaptiveTargetDurationSec(job.videoNumber, job.topic, job.description)
+      : Math.round(nextSec);
+    // Clear stale script so regenerating writes a fresh script matching the new length
+    if (
+      job.status === "script_generated" ||
+      job.status === "scenes_generated" ||
+      job.status === "failed"
+    ) {
+      job.scenes = [];
+      job.status = "queued";
+      job.lastError = null;
+    }
+    job.updatedAt = new Date().toISOString();
+
+    saveShortsState(state);
+    res.json(getShortsDashboardState());
   });
 
   app.post("/api/shorts/sync-saved", (req, res) => {
@@ -532,6 +641,14 @@ async function createApp() {
             (job.scenes.length === 0 || (!localCompleted && incomingCompleted))
           ) {
             job.scenes = raw.scenes as typeof job.scenes;
+          }
+          if (
+            typeof raw.targetDurationSec === "number" &&
+            Number.isFinite(raw.targetDurationSec) &&
+            raw.targetDurationSec >= 30 &&
+            raw.targetDurationSec <= 600
+          ) {
+            job.targetDurationSec = Math.round(raw.targetDurationSec);
           }
           if (typeof raw.durationSec === "number") job.durationSec = raw.durationSec;
           if (typeof raw.width === "number") job.width = raw.width;
@@ -789,6 +906,64 @@ async function createApp() {
     }
   });
 
+  const inFlightVidIqSeo = new Map<number, Promise<VidIqTrendingSeoResult>>();
+
+  app.post("/api/shorts/vidiq-seo", async (req, res) => {
+    const body = (req.body || {}) as {
+      videoNumber?: unknown;
+      topic?: unknown;
+      description?: unknown;
+      hookSummary?: unknown;
+      forceRefresh?: unknown;
+    };
+
+    const videoNumber = Number(body.videoNumber);
+    if (!Number.isInteger(videoNumber) || videoNumber < 1 || videoNumber > 60) {
+      res.status(400).json({ error: "Video number must be between 1 and 60." });
+      return;
+    }
+
+    const forceRefresh = body.forceRefresh === true;
+    const state = loadShortsState();
+    const job = state.jobs.find((j) => j.videoNumber === videoNumber);
+    const topic =
+      job?.topic ||
+      (typeof body.topic === "string" ? body.topic.trim() : "");
+    const description =
+      job?.description ||
+      (typeof body.description === "string" ? body.description.trim() : "");
+    const hookSummary =
+      job?.hookSummary ??
+      (typeof body.hookSummary === "string" ? body.hookSummary.trim() : null);
+
+    if (!topic) {
+      res.status(404).json({ error: `Video #${videoNumber} not found.` });
+      return;
+    }
+
+    try {
+      let pending = !forceRefresh ? inFlightVidIqSeo.get(videoNumber) : undefined;
+      if (!pending) {
+        pending = fetchVidIqTrendingSeo({
+          videoNumber,
+          topic,
+          description,
+          hookSummary,
+          forceRefresh,
+        }).finally(() => {
+          inFlightVidIqSeo.delete(videoNumber);
+        });
+        inFlightVidIqSeo.set(videoNumber, pending);
+      }
+
+      const seo = await pending;
+      res.json(seo);
+    } catch (err) {
+      const { status, message } = extractApiError(err);
+      res.status(status).json({ error: message });
+    }
+  });
+
   app.get("/api/shorts/download-all.zip", (req, res) => {
     const state = loadShortsState();
     const resolvedShortsRoot = path.resolve(SHORTS_DIR);
@@ -870,7 +1045,7 @@ async function createApp() {
     res.json({ ok: true });
   });
 
-  // AI Research Agent + Storyboard Agent (gemini-4-hydrogen + Google Search Grounding)
+  // AI Research Agent + Chaptered Storyboard Agent (supports 30s Shorts to 15-min Long-Form)
   app.post("/api/studio/generate-plan", async (req, res) => {
     try {
       const body = (req.body || {}) as {
@@ -897,186 +1072,65 @@ async function createApp() {
 
       const targetDurationSec = Math.max(
         30,
-        Math.min(600, Number(body.targetDurationSec) || 45)
+        Math.min(1800, Number(body.targetDurationSec) || 45)
       );
-      const sceneCount = Math.max(
-        4,
-        Math.min(12, Math.round(targetDurationSec / 6.5))
-      );
-      const targetWords = Math.round((targetDurationSec / 60) * 150);
-      const primaryHost = (body.characterName || "Javi").trim() || "Javi";
-      const companionHost =
-        (body.companionName || (primaryHost === "Alex" ? "Maya" : "Alex")).trim();
-      const companionRole =
-        (body.companionRole || "Curious Co-Host").trim();
 
-      // Step 1: Dedicated Research Agent
-      const { researchSummary, researchSources } = await runResearchAgent({
+      const result = await generateStoryboardPlan({
         topic,
         sourceText,
         audience: body.audience,
+        targetDurationSec,
+        orientation: body.orientation,
+        visualStyle: body.visualStyle,
+        narrationStyle: body.narrationStyle,
+        characterName: body.characterName,
+        companionName: body.companionName,
+        companionRole: body.companionRole,
       });
 
-      // Step 2: Dedicated Storyboard & Visual Direction Agent
-      const prompt = `Create a complete dual-host animated stickman explainer video production plan tailored specifically to the researched facts below.
-Topic: ${topic || "Based on provided script/article"}
-Source notes or script: ${sourceText || "None provided — use the researched facts below."}
-Researched Facts & Context:
-${researchSummary || "Research the topic accurately using technical and domain knowledge."}
+      res.json(result);
+    } catch (err) {
+      const { status, message } = extractApiError(err);
+      res.status(status).json({ error: message });
+    }
+  });
 
-Target Audience: ${body.audience || "Beginners and curious general viewers"}
-Target Duration: ${targetDurationSec} seconds (~${targetWords} spoken words total across ${sceneCount} scenes; keep total pacing right around ${targetDurationSec} seconds)
-Aspect Ratio: ${body.orientation || "9:16"}
-Visual Style: ${body.visualStyle || "minimal_line"}
-Narration Style: ${body.narrationStyle || "Educational, friendly, energetic"}
-Primary Host: ${primaryHost} (speaker: "primary")
-Companion Co-Host: ${companionHost} (${companionRole}, speaker: "companion") — BOTH hosts appear together in every scene!
-
-Rules:
-1. Write crisp, natural spoken dialogue alternating between "${primaryHost}" (speaker: "primary", explains mechanisms/facts) and "${companionHost}" (speaker: "companion", asks curious beginner questions, voices common misconceptions, or connects analogies). At least 2 scenes MUST use speaker: "companion" and at least 2 scenes MUST use speaker: "primary".
-2. Scene 1 MUST deliver a <= 12-word spoken hook with the topic in the first 5 words (no "Today we're talking about" or "Have you ever wondered" intros), paired with a distinct <= 6-word on-screen headline that adds contrast rather than repeating the voiceover. Include a mid-video re-hook / surprise around the halfway scene.
-3. Human speech only: NEVER use em-dashes (—) or AI buzzwords ("unlock", "seamless", "game-changer", "delve"). Keep sentences short (4 to 14 words), conversational, and spoken directly to "you".
-4. Tailor EVERY scene's visuals and components strictly to THIS topic and description. Never reuse unrelated templates (do NOT use LED/resistor circuit visuals unless the topic is actually about LEDs/circuits/resistors!).
-3. Choose the best visualType for each scene from:
-   - "custom_illustration": bespoke topic-specific realistic component photo or detailed cutaway diagram (RECOMMENDED for most scenes featuring physical parts, electronics, hardware, science, nature, or inventions)
-   - "formula_board": whiteboard showing topic-specific equations, numbers, or rules
-   - "comparison_split": side-by-side comparison using 6 diagramLabels: [Left Title, Left Metric, Left Takeaway, Right Title, Right Metric, Right Takeaway]
-   - "diagram_flow": 3-step connected cause-and-effect block diagram using diagramLabels
-   - "character_scene": presenter speaking/demonstrating key ideas alongside an illustrated card
-   - "cta_card": closing takeaway and call to action
-   - "circuit_direct_led" / "circuit_series_resistor" / "water_pipe_analogy": ONLY if the topic specifically covers LEDs, resistors, or fluid flow restriction.
-4. Choose characterAction (for ${primaryHost}) and companionAction (for ${companionHost}) from: "idle", "walking", "pointing", "thinking", "shocked", "explaining", "celebrating", "holding_tool", "writing_board", "waving".
-5. Choose characterEmotion (for ${primaryHost}) and companionEmotion (for ${companionHost}) from: "neutral", "happy", "confused", "surprised", "focused", "excited".
-6. Set speaker to "primary" or "companion", and speakerName to "${primaryHost}" or "${companionHost}".
-7. Choose cameraMotion from: "static", "slow_push", "pan_left", "pan_right", "shake".
-8. Choose transition from: "fade", "slide", "cut".
-9. Choose sfx from: "none", "pop", "whoosh", "spark", "ding", "warning", "click".
-10. Populate diagramLabels (3-6 short crisp labels relevant to that scene — for comparison_split provide 6 labels: Left Title, Left Value, Left Subtext, Right Title, Right Value, Right Subtext).
-11. Populate imagePrompt: a concrete, detailed visual description of the exact physical component, hardware, mechanism, and callouts for THIS scene.
-12. Populate componentPhotoQuery: a concise 2-4 word tangible physical noun phrase for looking up a real photograph of the component or subject (e.g., "electrolytic capacitor", "silicon solar cell", "brushless electric motor", "integrated circuit").
-13. Populate modelVideoPrompt for Mode A AI video generators.`;
-
-      const planSchema = {
-        type: Type.OBJECT,
-        properties: {
-          title: { type: Type.STRING },
-          hookSummary: { type: Type.STRING },
-          voiceDirection: { type: Type.STRING },
-          scenes: {
-            type: Type.ARRAY,
-            items: {
-              type: Type.OBJECT,
-              properties: {
-                title: { type: Type.STRING },
-                speaker: { type: Type.STRING },
-                speakerName: { type: Type.STRING },
-                narration: { type: Type.STRING },
-                durationSec: { type: Type.NUMBER },
-                visualType: { type: Type.STRING },
-                characterAction: { type: Type.STRING },
-                characterEmotion: { type: Type.STRING },
-                companionAction: { type: Type.STRING },
-                companionEmotion: { type: Type.STRING },
-                cameraMotion: { type: Type.STRING },
-                transition: { type: Type.STRING },
-                sfx: { type: Type.STRING },
-                headline: { type: Type.STRING },
-                diagramLabels: {
-                  type: Type.ARRAY,
-                  items: { type: Type.STRING },
-                },
-                visualMetaphor: { type: Type.STRING },
-                imagePrompt: { type: Type.STRING },
-                componentPhotoQuery: { type: Type.STRING },
-                modelVideoPrompt: { type: Type.STRING },
-              },
-              required: [
-                "title",
-                "speaker",
-                "speakerName",
-                "narration",
-                "durationSec",
-                "visualType",
-                "characterAction",
-                "characterEmotion",
-                "companionAction",
-                "companionEmotion",
-                "cameraMotion",
-                "transition",
-                "sfx",
-                "headline",
-                "diagramLabels",
-                "visualMetaphor",
-                "imagePrompt",
-                "componentPhotoQuery",
-                "modelVideoPrompt",
-              ],
-            },
-          },
-        },
-        required: ["title", "hookSummary", "voiceDirection", "scenes"],
+  // Extend an existing video project with additional AI-written continuation scenes
+  app.post("/api/studio/extend-scenes", async (req, res) => {
+    try {
+      const body = (req.body || {}) as {
+        topic?: string;
+        audience?: string;
+        visualStyle?: string;
+        characterName?: string;
+        companionName?: string;
+        researchSummary?: string;
+        existingSceneTitles?: string[];
+        lastNarration?: string;
+        addDurationSec?: number;
       };
 
-      const systemInstruction =
-        `You are an expert dual-host stickman animation director, storyboarder, and educational scriptwriter crafting natural conversations between ${primaryHost} and ${companionHost}. Return valid structured JSON matching the schema precisely.`;
-
-      let response;
-      const storyboardLabel = `Storyboard: ${(topic || "Custom Script").slice(0, 48)}`;
-      try {
-        response = await runWithAiPool(
-          (ai) =>
-            ai.models.generateContent({
-              model: "gemini-4-hydrogen",
-              contents: prompt,
-              config: {
-                systemInstruction,
-                responseMimeType: "application/json",
-                responseSchema: planSchema,
-                thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-              },
-            }),
-          {
-            agentRole: "storyboarder",
-            taskLabel: storyboardLabel,
-            modelName: "gemini-4-hydrogen",
-          }
-        );
-      } catch (primaryErr) {
-        const msg =
-          primaryErr instanceof Error ? primaryErr.message.toLowerCase() : "";
-        const isTransient =
-          msg.includes("503") ||
-          msg.includes("429") ||
-          msg.includes("quota") ||
-          msg.includes("unavailable") ||
-          msg.includes("high demand");
-        if (!isTransient) throw primaryErr;
-
-        response = await runWithAiPool(
-          (ai) =>
-            ai.models.generateContent({
-              model: "gemini-3.1-flash-lite",
-              contents: prompt,
-              config: {
-                systemInstruction,
-                responseMimeType: "application/json",
-                responseSchema: planSchema,
-              },
-            }),
-          {
-            agentRole: "storyboarder",
-            taskLabel: `${storyboardLabel} (Fallback Model)`,
-            modelName: "gemini-3.1-flash-lite",
-          }
-        );
+      const topic = (body.topic || "").trim();
+      if (!topic) {
+        res.status(400).json({ error: "Project topic is required to extend scenes." });
+        return;
       }
 
-      const parsed = JSON.parse((response.text || "{}").trim());
-      res.json({
-        ...parsed,
-        researchSummary,
-        researchSources,
+      const result = await extendStoryboardScenes({
+        topic,
+        audience: body.audience,
+        visualStyle: body.visualStyle,
+        characterName: body.characterName,
+        companionName: body.companionName,
+        researchSummary: body.researchSummary,
+        existingSceneTitles: Array.isArray(body.existingSceneTitles)
+          ? body.existingSceneTitles
+          : [],
+        lastNarration: body.lastNarration,
+        addDurationSec: body.addDurationSec,
       });
+
+      res.json(result);
     } catch (err) {
       const { status, message } = extractApiError(err);
       res.status(status).json({ error: message });
@@ -1411,7 +1465,7 @@ Return a JSON object with a property "translatedScenes" containing an array of o
 
   const rawOctetParser = express.raw({
     type: "application/octet-stream",
-    limit: "25mb",
+    limit: "64mb",
   });
 
   // Binary packed frame batch upload: [uint32LE index, uint32LE byteLen, ...bytes]
@@ -1507,12 +1561,17 @@ Return a JSON object with a property "translatedScenes" containing an array of o
     try {
       const jobDir = getRenderJobDir(req.params.jobId);
       const buf = req.body as Buffer;
-      if (!Buffer.isBuffer(buf) || buf.length < 44) {
+      const append = req.query.append === "1";
+      if (!Buffer.isBuffer(buf) || buf.length === 0 || (!append && buf.length < 44)) {
         res.status(400).json({ error: "Invalid binary WAV audio payload." });
         return;
       }
       const wavPath = path.join(jobDir, "mixed_audio.wav");
-      fs.writeFileSync(wavPath, buf);
+      if (append) {
+        fs.appendFileSync(wavPath, buf);
+      } else {
+        fs.writeFileSync(wavPath, buf);
+      }
       res.json({ ok: true, bytes: buf.length });
     } catch (err) {
       res.status(500).json({
@@ -1615,7 +1674,15 @@ Return a JSON object with a property "translatedScenes" containing an array of o
     });
   }
 
-  const port = Number(process.env.PORT) || 3000;
+  const portArgIdx = process.argv.indexOf("--port");
+  const cliPort =
+    portArgIdx !== -1 ? Number(process.argv[portArgIdx + 1]) : NaN;
+  const port =
+    Number.isFinite(cliPort) && cliPort > 0
+      ? cliPort
+      : isProd
+      ? Number(process.env.PORT) || 3000
+      : 3000;
   app.listen(port, "0.0.0.0", () => {
     console.log(`Stickman AI Studio listening on http://0.0.0.0:${port}`);
     startShortsDailyScheduler();

@@ -4,6 +4,7 @@ import path from "path";
 import {
   AGENT_TELEMETRY_FILE,
   STORAGE_ROOT,
+  VIDIQ_SEO_CACHE_FILE,
   readJsonStore,
   saveAudioFile,
   saveImageFile,
@@ -2385,4 +2386,934 @@ export async function runGeneralManagerVerifyAndRepair(
   }
 
   return { project: workingProject, report: finalAudit };
+}
+
+// ---------- AGENT 5: LIVE VIDIQ TRENDING SEO & HASHTAG RESEARCHER ----------
+export interface VidIqTrendingSeoResult {
+  videoNumber: number;
+  title: string;
+  searchLead: string;
+  keywordsLine: string;
+  hashtags: string[];
+  trendingKeywords: string[];
+  searchInsight: string;
+  sources: Array<{ title: string; url: string }>;
+  fetchedAt: string;
+  cached: boolean;
+}
+
+const VIDIQ_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
+
+function normalizeHashtagList(rawTags: unknown, topic: string): string[] {
+  const cleaned: string[] = [];
+  const seen = new Set<string>();
+  const list = Array.isArray(rawTags) ? rawTags : [];
+
+  for (const item of list) {
+    if (typeof item !== "string") continue;
+    const slug = item
+      .trim()
+      .toLowerCase()
+      .replace(/^#+/, "")
+      .replace(/[^a-z0-9]/g, "");
+    if (!slug || slug.length < 2 || slug.length > 32) continue;
+    const tag = `#${slug}`;
+    if (!seen.has(tag)) {
+      seen.add(tag);
+      cleaned.push(tag);
+    }
+    if (cleaned.length >= 5) break;
+  }
+
+  const lower = topic.toLowerCase();
+  const fallbackPool = lower.includes("ai") || lower.includes("computer") || lower.includes("qr")
+    ? ["#technology", "#ai", "#computerscience", "#howthingswork", "#shorts"]
+    : lower.includes("robot") || lower.includes("motor") || lower.includes("gear")
+    ? ["#engineering", "#robotics", "#physics", "#howthingswork", "#shorts"]
+    : ["#electronics", "#electricalengineering", "#physics", "#howthingswork", "#shorts"];
+
+  for (const fallbackTag of fallbackPool) {
+    if (cleaned.length >= 5) break;
+    if (!seen.has(fallbackTag)) {
+      seen.add(fallbackTag);
+      cleaned.push(fallbackTag);
+    }
+  }
+
+  return cleaned.slice(0, 5);
+}
+
+function parseJsonFromInteractionText(rawText: string): Record<string, unknown> {
+  const stripped = rawText
+    .trim()
+    .replace(/^```(?:json)?\s*/i, "")
+    .replace(/```\s*$/i, "")
+    .trim();
+  try {
+    return JSON.parse(stripped) as Record<string, unknown>;
+  } catch {
+    const start = stripped.indexOf("{");
+    const end = stripped.lastIndexOf("}");
+    if (start >= 0 && end > start) {
+      return JSON.parse(stripped.slice(start, end + 1)) as Record<string, unknown>;
+    }
+    throw new Error("Could not parse structured SEO JSON from Gemini response.");
+  }
+}
+
+export async function fetchVidIqTrendingSeo(params: {
+  videoNumber: number;
+  topic: string;
+  description: string;
+  hookSummary?: string | null;
+  forceRefresh?: boolean;
+}): Promise<VidIqTrendingSeoResult> {
+  const cacheKey = String(params.videoNumber);
+  const store = readJsonStore<Record<string, VidIqTrendingSeoResult>>(
+    VIDIQ_SEO_CACHE_FILE,
+    {}
+  );
+  const existing = store[cacheKey];
+
+  if (existing && !params.forceRefresh) {
+    const ageMs = Date.now() - new Date(existing.fetchedAt).getTime();
+    if (
+      Number.isFinite(ageMs) &&
+      ageMs >= 0 &&
+      ageMs < VIDIQ_CACHE_TTL_MS &&
+      existing.hashtags?.length >= 3 &&
+      existing.searchLead?.trim().length > 20
+    ) {
+      return { ...existing, cached: true };
+    }
+  }
+
+  const seoSchema = {
+    type: "object",
+    properties: {
+      title: {
+        type: "string",
+        description:
+          "High-CTR Shorts/Reels/TikTok title strictly <= 52 characters, zero hashtags.",
+      },
+      searchLead: {
+        type: "string",
+        description:
+          "2 crisp search-indexed opening sentences packed with natural high-volume search phrases.",
+      },
+      keywordsLine: {
+        type: "string",
+        description:
+          "Single line starting with 'Topics covered: ' listing 4-5 high-search VidIQ long-tail queries.",
+      },
+      hashtags: {
+        type: "array",
+        items: { type: "string" },
+        description:
+          "Exactly 5 lowercase hashtags ordered by 3-layer VidIQ strategy (3 niche classifier tags first + 2 discovery tags).",
+      },
+      trendingKeywords: {
+        type: "array",
+        items: { type: "string" },
+        description:
+          "5 to 8 high-search-volume VidIQ keyword tags without # for YouTube/TikTok tag fields.",
+      },
+      searchInsight: {
+        type: "string",
+        description:
+          "1 concise sentence explaining the trending search angle found via live web research.",
+      },
+    },
+    required: [
+      "title",
+      "searchLead",
+      "keywordsLine",
+      "hashtags",
+      "trendingKeywords",
+      "searchInsight",
+    ],
+  };
+
+  const systemInstruction =
+    "You are a VidIQ YouTube Shorts, TikTok, and Facebook Reels SEO strategist. " +
+    "Use Google Search to research current trending search queries, viral educational science/tech keywords, and high-performing VidIQ-style hashtag clusters for the exact video topic. " +
+    "Optimize for both Shorts feed discovery (91%) and YouTube Search (5% via clear question-based titles like 'What Does a Relay Do?'), using globally understandable plain English. " +
+    "Return ONLY valid JSON matching the requested fields. Never put hashtags inside the title. Keep the title <= 52 characters.";
+
+  const userPrompt = `Research current trending VidIQ / YouTube Shorts / TikTok / Reels search keywords and hashtags for JAVIExplains Short #${params.videoNumber}:
+Topic: ${params.topic}
+Summary: ${params.description}
+${params.hookSummary ? `Script Hook: ${params.hookSummary}` : ""}
+
+Channel Analytics & Audience Context (Dec 2–16):
+- Top-performing Shorts: Voltage/Current/Resistance, What Does a Relay Do? (question search winner), Batteries in Series (0:21 avg retention), Wire Thicknesses, Diodes, Wi-Fi, Power Banks.
+- Discovery split: 91.28% Shorts feed + 5.02% YouTube search (driven by clear question-based titles viewers actually type into search).
+- Core audience: ~89% male ages 13–34 across Philippines, India, Italy, South Africa, Poland, Canada, UK, Indonesia, US, and Australia (81.7% on mobile).
+
+Return JSON with:
+1. "title": High-CTR curiosity or clear question-based search title <= 52 chars in simple global English, zero hashtags (use Part 2 / everyday object framing when fitting).
+2. "searchLead": 2 engaging, jargon-free opening sentences packed with exact beginner search phrases viewers globally type on YouTube & TikTok.
+3. "keywordsLine": "Topics covered: <4-5 top searched long-tail keyword phrases>."
+4. "hashtags": Exactly 5 lowercase #hashtags (top 3 strong niche electronics/science classifier tags first, plus 2 high-discovery tags like #howthingswork and #shorts).
+5. "trendingKeywords": Array of 6 high-search keyword tags (without #) suitable for VidIQ/YouTube tag boxes.
+6. "searchInsight": One sentence summarizing what is trending for this keyword cluster right now.`;
+
+  const runSeoInteraction = async (useStructuredSchema: boolean) =>
+    runWithAiPool(
+      (ai) =>
+        ai.interactions.create({
+          model: "gemini-4-hydrogen",
+          input: userPrompt,
+          system_instruction: systemInstruction,
+          tools: [{ type: "google_search" }],
+          generation_config: { thinking_level: "low" },
+          ...(useStructuredSchema
+            ? {
+                response_format: {
+                  type: "text",
+                  mime_type: "application/json",
+                  schema: seoSchema,
+                },
+              }
+            : {}),
+          store: false,
+        }),
+      {
+        agentRole: "researcher",
+        taskLabel: `VidIQ SEO #${params.videoNumber}: ${params.topic.slice(0, 32)}`,
+        modelName: "gemini-4-hydrogen",
+        maxAttempts: 2,
+        timeoutMs: 25000,
+      }
+    );
+
+  let interaction;
+  try {
+    interaction = await runSeoInteraction(true);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message.toLowerCase() : "";
+    if (msg.includes("400") || msg.includes("invalid_argument") || msg.includes("response_format")) {
+      interaction = await runSeoInteraction(false);
+    } else {
+      throw err;
+    }
+  }
+
+  const outputText = (interaction.output_text || "").trim();
+  if (!outputText) {
+    throw new Error("Empty SEO response returned by Gemini.");
+  }
+
+  const parsed = parseJsonFromInteractionText(outputText);
+
+  const sourcesByUrl = new Map<string, { title: string; url: string }>();
+  for (const step of interaction.steps ?? []) {
+    if (step.type === "model_output") {
+      for (const block of step.content ?? []) {
+        if (block.type === "text") {
+          for (const ann of block.annotations ?? []) {
+            if (ann.type === "url_citation" && ann.url && !sourcesByUrl.has(ann.url)) {
+              sourcesByUrl.set(ann.url, {
+                url: ann.url,
+                title: (ann.title || ann.url).trim(),
+              });
+            }
+          }
+        }
+      }
+    }
+  }
+
+  const rawTitle =
+    typeof parsed.title === "string" && parsed.title.trim().length > 4
+      ? parsed.title.trim().replace(/#\S+/g, "").replace(/\s+/g, " ").trim()
+      : params.topic.trim();
+  const title = rawTitle.length > 56 ? rawTitle.slice(0, 56).trim() : rawTitle;
+
+  const searchLead =
+    typeof parsed.searchLead === "string" && parsed.searchLead.trim().length > 12
+      ? parsed.searchLead.trim()
+      : params.description.trim();
+
+  const keywordsLine =
+    typeof parsed.keywordsLine === "string" && parsed.keywordsLine.trim().length > 10
+      ? parsed.keywordsLine.trim()
+      : `Topics covered: ${params.topic}, how things work, everyday physics, and electronics for beginners.`;
+
+  const hashtags = normalizeHashtagList(parsed.hashtags, params.topic);
+
+  const trendingKeywords = Array.isArray(parsed.trendingKeywords)
+    ? Array.from(
+        new Set(
+          parsed.trendingKeywords
+            .filter((k): k is string => typeof k === "string")
+            .map((k) => k.trim().replace(/^#+/, ""))
+            .filter((k) => k.length >= 2 && k.length <= 48)
+        )
+      ).slice(0, 8)
+    : [];
+
+  const searchInsight =
+    typeof parsed.searchInsight === "string" ? parsed.searchInsight.trim() : "";
+
+  const result: VidIqTrendingSeoResult = {
+    videoNumber: params.videoNumber,
+    title,
+    searchLead,
+    keywordsLine,
+    hashtags,
+    trendingKeywords,
+    searchInsight,
+    sources: Array.from(sourcesByUrl.values()).slice(0, 5),
+    fetchedAt: new Date().toISOString(),
+    cached: false,
+  };
+
+  store[cacheKey] = result;
+  writeJsonStore(VIDIQ_SEO_CACHE_FILE, store);
+
+  return result;
+}
+
+// ---------- AGENT 6: LONG-FORM CHAPTERED STORYBOARD & SCENE EXTENDER ----------
+export interface StoryboardPlanScene {
+  title: string;
+  speaker: "primary" | "companion";
+  speakerName: string;
+  narration: string;
+  durationSec: number;
+  visualType: string;
+  characterAction: string;
+  characterEmotion: string;
+  companionAction: string;
+  companionEmotion: string;
+  cameraMotion: string;
+  transition: string;
+  sfx: string;
+  headline: string;
+  diagramLabels: string[];
+  visualMetaphor: string;
+  imagePrompt: string;
+  componentPhotoQuery: string;
+  modelVideoPrompt: string;
+}
+
+export interface StoryboardPlanResult {
+  title: string;
+  hookSummary: string;
+  voiceDirection: string;
+  researchSummary: string;
+  researchSources: Array<{ title: string; uri: string }>;
+  scenes: StoryboardPlanScene[];
+}
+
+const SCENE_ITEM_SCHEMA_JSON = {
+  type: "object",
+  properties: {
+    title: { type: "string" },
+    speaker: { type: "string" },
+    speakerName: { type: "string" },
+    narration: { type: "string" },
+    durationSec: { type: "number" },
+    visualType: { type: "string" },
+    characterAction: { type: "string" },
+    characterEmotion: { type: "string" },
+    companionAction: { type: "string" },
+    companionEmotion: { type: "string" },
+    cameraMotion: { type: "string" },
+    transition: { type: "string" },
+    sfx: { type: "string" },
+    headline: { type: "string" },
+    diagramLabels: { type: "array", items: { type: "string" } },
+    visualMetaphor: { type: "string" },
+    imagePrompt: { type: "string" },
+    componentPhotoQuery: { type: "string" },
+    modelVideoPrompt: { type: "string" },
+  },
+  required: [
+    "title",
+    "speaker",
+    "speakerName",
+    "narration",
+    "durationSec",
+    "visualType",
+    "characterAction",
+    "characterEmotion",
+    "companionAction",
+    "companionEmotion",
+    "cameraMotion",
+    "transition",
+    "sfx",
+    "headline",
+    "diagramLabels",
+    "visualMetaphor",
+    "imagePrompt",
+    "componentPhotoQuery",
+    "modelVideoPrompt",
+  ],
+};
+
+const SCENE_ITEM_GENAI_SCHEMA = {
+  type: Type.OBJECT,
+  properties: {
+    title: { type: Type.STRING },
+    speaker: { type: Type.STRING },
+    speakerName: { type: Type.STRING },
+    narration: { type: Type.STRING },
+    durationSec: { type: Type.NUMBER },
+    visualType: { type: Type.STRING },
+    characterAction: { type: Type.STRING },
+    characterEmotion: { type: Type.STRING },
+    companionAction: { type: Type.STRING },
+    companionEmotion: { type: Type.STRING },
+    cameraMotion: { type: Type.STRING },
+    transition: { type: Type.STRING },
+    sfx: { type: Type.STRING },
+    headline: { type: Type.STRING },
+    diagramLabels: { type: Type.ARRAY, items: { type: Type.STRING } },
+    visualMetaphor: { type: Type.STRING },
+    imagePrompt: { type: Type.STRING },
+    componentPhotoQuery: { type: Type.STRING },
+    modelVideoPrompt: { type: Type.STRING },
+  },
+  required: [
+    "title",
+    "speaker",
+    "speakerName",
+    "narration",
+    "durationSec",
+    "visualType",
+    "characterAction",
+    "characterEmotion",
+    "companionAction",
+    "companionEmotion",
+    "cameraMotion",
+    "transition",
+    "sfx",
+    "headline",
+    "diagramLabels",
+    "visualMetaphor",
+    "imagePrompt",
+    "componentPhotoQuery",
+    "modelVideoPrompt",
+  ],
+};
+
+async function runStructuredJsonAgent<T>(options: {
+  taskLabel: string;
+  systemInstruction: string;
+  prompt: string;
+  interactionSchema: Record<string, unknown>;
+  genaiSchema: Record<string, unknown>;
+  timeoutMs?: number;
+}): Promise<T> {
+  const timeoutMs = options.timeoutMs ?? 45000;
+  try {
+    const interaction = await runWithAiPool(
+      (ai) =>
+        ai.interactions.create({
+          model: "gemini-4-hydrogen",
+          input: options.prompt,
+          system_instruction: options.systemInstruction,
+          generation_config: { thinking_level: "low" },
+          response_format: {
+            type: "text",
+            mime_type: "application/json",
+            schema: options.interactionSchema,
+          },
+          store: false,
+        }),
+      {
+        agentRole: "storyboarder",
+        taskLabel: options.taskLabel,
+        modelName: "gemini-4-hydrogen",
+        maxAttempts: 2,
+        timeoutMs,
+      }
+    );
+    const txt = (interaction.output_text || "").trim();
+    if (!txt) throw new Error("Empty storyboard JSON response.");
+    return parseJsonFromInteractionText(txt) as T;
+  } catch (primaryErr) {
+    const fallbackRes = await runWithAiPool(
+      (ai) =>
+        ai.models.generateContent({
+          model: "gemini-3.1-flash-lite",
+          contents: options.prompt,
+          config: {
+            systemInstruction: options.systemInstruction,
+            responseMimeType: "application/json",
+            responseSchema: options.genaiSchema,
+          },
+        }),
+      {
+        agentRole: "storyboarder",
+        taskLabel: `${options.taskLabel} (Fallback)`,
+        modelName: "gemini-3.1-flash-lite",
+        maxAttempts: 2,
+        timeoutMs: 45000,
+      }
+    );
+    const raw = (fallbackRes.text || "{}").trim();
+    if (!raw || raw === "{}") throw primaryErr;
+    return parseJsonFromInteractionText(raw) as T;
+  }
+}
+
+function normalizeStoryboardScene(
+  raw: Partial<StoryboardPlanScene>,
+  idx: number,
+  primaryHost: string,
+  companionHost: string,
+  fallbackDurationSec: number
+): StoryboardPlanScene {
+  const speaker = raw.speaker === "companion" ? "companion" : "primary";
+  const speakerName =
+    typeof raw.speakerName === "string" && raw.speakerName.trim()
+      ? raw.speakerName.trim()
+      : speaker === "companion"
+      ? companionHost
+      : primaryHost;
+  const narration = String(raw.narration || "").trim();
+  const wordCount = narration ? narration.split(/\s+/).length : 0;
+  const inferredDur = wordCount > 0 ? Math.max(4, Number((wordCount / 2.45).toFixed(1))) : fallbackDurationSec;
+  const rawDur = Number(raw.durationSec);
+  const durationSec =
+    Number.isFinite(rawDur) && rawDur >= 2 && rawDur <= 90
+      ? Math.max(rawDur, Math.min(inferredDur, rawDur * 1.4))
+      : inferredDur;
+
+  return {
+    title: String(raw.title || `Scene ${idx + 1}`).trim(),
+    speaker,
+    speakerName,
+    narration: narration || `Let's examine step ${idx + 1} in detail.`,
+    durationSec: Number(durationSec.toFixed(1)),
+    visualType: String(raw.visualType || "custom_illustration"),
+    characterAction: String(raw.characterAction || "explaining"),
+    characterEmotion: String(raw.characterEmotion || "neutral"),
+    companionAction: String(
+      raw.companionAction || (speaker === "companion" ? "explaining" : "thinking")
+    ),
+    companionEmotion: String(
+      raw.companionEmotion || (speaker === "companion" ? "confused" : "focused")
+    ),
+    cameraMotion: String(raw.cameraMotion || "slow_push"),
+    transition: String(raw.transition || "fade"),
+    sfx: String(raw.sfx || "pop"),
+    headline: String(raw.headline || raw.title || `Scene ${idx + 1}`).trim(),
+    diagramLabels: Array.isArray(raw.diagramLabels)
+      ? raw.diagramLabels.map((l) => String(l).trim()).filter(Boolean).slice(0, 6)
+      : [],
+    visualMetaphor: String(raw.visualMetaphor || "").trim(),
+    imagePrompt: String(raw.imagePrompt || raw.visualMetaphor || raw.title || "").trim(),
+    componentPhotoQuery: String(raw.componentPhotoQuery || "").trim(),
+    modelVideoPrompt: String(raw.modelVideoPrompt || raw.visualMetaphor || "").trim(),
+  };
+}
+
+function buildVisualDirectorRules(primaryHost: string, companionHost: string): string {
+  return `Visual, Global Clarity & Mobile-First Rules:
+- Write crisp, natural spoken dialogue alternating between "${primaryHost}" (speaker: "primary", explains mechanisms/facts) and "${companionHost}" (speaker: "companion", asks curious beginner questions, voices common misconceptions, or connects analogies).
+- GLOBAL CLARITY (International Audience across Philippines, India, Europe, Africa & North America; ages 13–34): Use plain, jargon-free international English with zero regional slang or unexplained acronyms. Explain physical effects visually so both 13–17 learners and adult viewers follow effortlessly.
+- MOBILE-FIRST TYPOGRAPHY (81.7% Mobile Phone Viewers): Keep every scene "headline" <= 5 punchy words and every "diagramLabels" item <= 3 short words so on-screen text stays large, centered, and unmistakable on a phone screen.
+- Human speech only: NEVER use em-dashes (—) or AI buzzwords ("unlock", "seamless", "game-changer", "delve"). Keep sentences conversational (6 to 16 words) and spoken directly to "you".
+- Tailor EVERY scene's visuals and components strictly to THIS topic. Never reuse unrelated LED/resistor circuit visuals unless the topic is actually about LEDs/circuits/resistors.
+- Choose visualType from: "custom_illustration" (RECOMMENDED for real physical hardware/devices/science), "formula_board", "comparison_split" (6 diagramLabels: [Left Title, Left Metric, Left Takeaway, Right Title, Right Metric, Right Takeaway]), "diagram_flow" (3-step block flow), "character_scene", "cta_card", or ONLY if specifically about LEDs/pipes: "circuit_direct_led", "circuit_series_resistor", "water_pipe_analogy".
+- Choose characterAction and companionAction from: "idle", "walking", "pointing", "thinking", "shocked", "explaining", "celebrating", "holding_tool", "writing_board", "waving".
+- Choose characterEmotion and companionEmotion from: "neutral", "happy", "confused", "surprised", "focused", "excited".
+- Choose cameraMotion from: "static", "slow_push", "pan_left", "pan_right", "shake".
+- Choose transition from: "fade", "slide", "cut".
+- Choose sfx from: "none", "pop", "whoosh", "spark", "ding", "warning", "click".
+- Populate diagramLabels (3-6 short crisp labels), imagePrompt (concrete visual description), componentPhotoQuery (2-4 word tangible physical noun phrase for real photo lookup), and modelVideoPrompt.`;
+}
+
+export async function generateStoryboardPlan(params: {
+  topic: string;
+  sourceText?: string;
+  audience?: string;
+  targetDurationSec: number;
+  orientation?: string;
+  visualStyle?: string;
+  narrationStyle?: string;
+  characterName?: string;
+  companionName?: string;
+  companionRole?: string;
+}): Promise<StoryboardPlanResult> {
+  const topic = params.topic.trim();
+  const sourceText = (params.sourceText || "").trim();
+  const targetDurationSec = Math.max(30, Math.min(1800, Number(params.targetDurationSec) || 45));
+  const primaryHost = (params.characterName || "Javi").trim() || "Javi";
+  const companionHost = (
+    params.companionName || (primaryHost === "Alex" ? "Maya" : "Alex")
+  ).trim();
+  const companionRole = (params.companionRole || "Curious Co-Host").trim();
+  const audience =
+    params.audience ||
+    "Global beginners & curious mobile learners ages 13–34 (clear jargon-free international English)";
+
+  const { researchSummary, researchSources } = await runResearchAgent({
+    topic,
+    sourceText,
+    audience,
+  });
+
+  const systemInstruction = `You are an expert dual-host stickman animation director, storyboarder, and educational scriptwriter crafting natural conversations between ${primaryHost} and ${companionHost}. Return valid structured JSON matching the schema precisely.`;
+
+  // Fast single-pass mode for Shorts & videos <= 120 seconds
+  if (targetDurationSec <= 120) {
+    const sceneCount = Math.max(4, Math.min(14, Math.round(targetDurationSec / 7.5)));
+    const targetWords = Math.round((targetDurationSec / 60) * 150);
+    const prompt = `Create a complete dual-host animated stickman explainer video production plan tailored specifically to the researched facts below.
+Topic: ${topic || "Based on provided script/article"}
+Source notes or script: ${sourceText || "None provided — use the researched facts below."}
+Researched Facts & Context:
+${researchSummary || "Research the topic accurately using technical and domain knowledge."}
+
+Target Audience: ${audience}
+Target Duration: ${targetDurationSec} seconds (~${targetWords} spoken words total across ${sceneCount} scenes; keep total pacing right around ${targetDurationSec} seconds)
+Aspect Ratio: ${params.orientation || "9:16"}
+Visual Style: ${params.visualStyle || "minimal_line"}
+Narration Style: ${params.narrationStyle || "Educational, friendly, energetic"}
+Primary Host: ${primaryHost} (speaker: "primary")
+Companion Co-Host: ${companionHost} (${companionRole}, speaker: "companion") — BOTH hosts appear together in every scene!
+
+Opening & Closing Rules:
+- At least 2 scenes MUST use speaker: "companion" and at least 2 scenes MUST use speaker: "primary".
+- Scene 1 MUST deliver an immediate 1–2 second spoken hook (<= 9 words) putting the core object/question in the first 4 words (no "Today we're talking about", "Let's dive in", or "Have you ever wondered" intros), paired with a distinct <= 5-word on-screen headline. Include a sharp mid-video re-hook / surprise around the halfway scene.
+- Final scene uses visualType "cta_card" and ends with a crisp takeaway plus a natural next-topic teaser to convert new viewers into returning subscribers (no generic "like and subscribe").
+
+${buildVisualDirectorRules(primaryHost, companionHost)}`;
+
+    const plan = await runStructuredJsonAgent<{
+      title?: string;
+      hookSummary?: string;
+      voiceDirection?: string;
+      scenes?: Array<Partial<StoryboardPlanScene>>;
+    }>({
+      taskLabel: `Storyboard: ${(topic || "Custom Script").slice(0, 44)}`,
+      systemInstruction,
+      prompt,
+      interactionSchema: {
+        type: "object",
+        properties: {
+          title: { type: "string" },
+          hookSummary: { type: "string" },
+          voiceDirection: { type: "string" },
+          scenes: { type: "array", items: SCENE_ITEM_SCHEMA_JSON },
+        },
+        required: ["title", "hookSummary", "voiceDirection", "scenes"],
+      },
+      genaiSchema: {
+        type: Type.OBJECT,
+        properties: {
+          title: { type: Type.STRING },
+          hookSummary: { type: Type.STRING },
+          voiceDirection: { type: Type.STRING },
+          scenes: { type: Type.ARRAY, items: SCENE_ITEM_GENAI_SCHEMA },
+        },
+        required: ["title", "hookSummary", "voiceDirection", "scenes"],
+      },
+      timeoutMs: 45000,
+    });
+
+    const fallbackPerScene = targetDurationSec / Math.max(1, sceneCount);
+    const scenes = (Array.isArray(plan.scenes) ? plan.scenes : []).map((s, idx) =>
+      normalizeStoryboardScene(s, idx, primaryHost, companionHost, fallbackPerScene)
+    );
+
+    return {
+      title: String(plan.title || topic || "Untitled Video").trim(),
+      hookSummary: String(plan.hookSummary || "").trim(),
+      voiceDirection: String(plan.voiceDirection || params.narrationStyle || "").trim(),
+      researchSummary,
+      researchSources,
+      scenes,
+    };
+  }
+
+  // Two-Stage Chaptered Storyboard Generation for Long-Form Videos (2.5 - 30 minutes / up to 1800s)
+  const totalScenesTarget = Math.max(
+    14,
+    Math.min(48, Math.round(targetDurationSec / (targetDurationSec > 900 ? 28 : 16)))
+  );
+  const chapterCount = targetDurationSec >= 660 ? 6 : targetDurationSec >= 360 ? 5 : 4;
+
+  const outlinePrompt = `Plan a structured ${chapterCount}-chapter long-form educational stickman video outline.
+Topic: ${topic || "Based on provided script/article"}
+Source notes/script: ${sourceText || "Use researched context below."}
+Researched Facts & Context:
+${researchSummary || "Research the topic accurately using domain knowledge."}
+
+Target Audience: ${audience}
+Total Target Duration: ${targetDurationSec} seconds (${Math.round(targetDurationSec / 60)} minutes)
+Total Target Scenes: ${totalScenesTarget} scenes (~${Math.round(targetDurationSec / totalScenesTarget)}s average per scene)
+Hosts: ${primaryHost} (Primary Educator) & ${companionHost} (${companionRole})
+
+Design ${chapterCount} clear progressive chapters (e.g. Ch 1 Hook & Big Picture -> Ch 2 Core Mechanism -> Ch 3 Real-World Components & Physics -> Ch 4 Common Myths & Failure Modes -> Ch 5 Practical Takeaways & Closing).
+Ensure chapter sceneCounts sum to ~${totalScenesTarget} and chapter durationSecs sum to ~${targetDurationSec}.`;
+
+  const outline = await runStructuredJsonAgent<{
+    title?: string;
+    hookSummary?: string;
+    voiceDirection?: string;
+    chapters?: Array<{
+      chapterTitle?: string;
+      keyObjective?: string;
+      sceneCount?: number;
+      durationSec?: number;
+    }>;
+  }>({
+    taskLabel: `Long-Form Outline (${Math.round(targetDurationSec / 60)}m): ${(topic || "Video").slice(0, 32)}`,
+    systemInstruction,
+    prompt: outlinePrompt,
+    interactionSchema: {
+      type: "object",
+      properties: {
+        title: { type: "string" },
+        hookSummary: { type: "string" },
+        voiceDirection: { type: "string" },
+        chapters: {
+          type: "array",
+          items: {
+            type: "object",
+            properties: {
+              chapterTitle: { type: "string" },
+              keyObjective: { type: "string" },
+              sceneCount: { type: "number" },
+              durationSec: { type: "number" },
+            },
+            required: ["chapterTitle", "keyObjective", "sceneCount", "durationSec"],
+          },
+        },
+      },
+      required: ["title", "hookSummary", "voiceDirection", "chapters"],
+    },
+    genaiSchema: {
+      type: Type.OBJECT,
+      properties: {
+        title: { type: Type.STRING },
+        hookSummary: { type: Type.STRING },
+        voiceDirection: { type: Type.STRING },
+        chapters: {
+          type: Type.ARRAY,
+          items: {
+            type: Type.OBJECT,
+            properties: {
+              chapterTitle: { type: Type.STRING },
+              keyObjective: { type: Type.STRING },
+              sceneCount: { type: Type.NUMBER },
+              durationSec: { type: Type.NUMBER },
+            },
+            required: ["chapterTitle", "keyObjective", "sceneCount", "durationSec"],
+          },
+        },
+      },
+      required: ["title", "hookSummary", "voiceDirection", "chapters"],
+    },
+    timeoutMs: 45000,
+  });
+
+  const rawChapters = Array.isArray(outline.chapters) && outline.chapters.length > 0
+    ? outline.chapters.slice(0, 6)
+    : Array.from({ length: chapterCount }, (_, idx) => ({
+        chapterTitle: `Part ${idx + 1}`,
+        keyObjective: `Explain part ${idx + 1} of ${topic || "the subject"}`,
+        sceneCount: Math.round(totalScenesTarget / chapterCount),
+        durationSec: Math.round(targetDurationSec / chapterCount),
+      }));
+
+  // Normalize sceneCount and durationSec across chapters so totals align accurately
+  const rawTotalScenes = rawChapters.reduce(
+    (sum, ch) => sum + Math.max(2, Number(ch.sceneCount) || 3),
+    0
+  );
+  const rawTotalDur = rawChapters.reduce(
+    (sum, ch) => sum + Math.max(20, Number(ch.durationSec) || 60),
+    0
+  );
+
+  const normalizedChapters = rawChapters.map((ch, idx) => {
+    const scaledScenes = Math.max(
+      2,
+      Math.min(
+        10,
+        Math.round(
+          (Math.max(2, Number(ch.sceneCount) || 3) / Math.max(1, rawTotalScenes)) *
+            totalScenesTarget
+        )
+      )
+    );
+    const scaledDur = Math.max(
+      25,
+      Math.round(
+        (Math.max(20, Number(ch.durationSec) || 60) / Math.max(1, rawTotalDur)) *
+          targetDurationSec
+      )
+    );
+    return {
+      index: idx + 1,
+      chapterTitle: String(ch.chapterTitle || `Chapter ${idx + 1}`).trim(),
+      keyObjective: String(ch.keyObjective || "").trim(),
+      sceneCount: scaledScenes,
+      durationSec: scaledDur,
+    };
+  });
+
+  const chapterOutlineSummary = normalizedChapters
+    .map((c) => `Ch ${c.index}: ${c.chapterTitle} (${c.sceneCount} scenes, ${c.durationSec}s) — ${c.keyObjective}`)
+    .join("\n");
+
+  const chapterSceneArrays: StoryboardPlanScene[][] = new Array(normalizedChapters.length);
+
+  for (let i = 0; i < normalizedChapters.length; i += 2) {
+    const batch = normalizedChapters.slice(i, i + 2);
+    await Promise.all(
+      batch.map(async (ch, batchOffset) => {
+        const chIdx = i + batchOffset;
+        const isFirst = chIdx === 0;
+        const isLast = chIdx === normalizedChapters.length - 1;
+        const chWords = Math.round((ch.durationSec / 60) * 150);
+
+        const chPrompt = `Write the detailed storyboard scenes for Chapter ${ch.index} of ${normalizedChapters.length} for "${outline.title || topic}".
+Overall Topic: ${topic || "Custom script"}
+Researched Facts:
+${researchSummary || "Use accurate domain knowledge."}
+User Source Notes: ${sourceText ? sourceText.slice(0, 1800) : "None"}
+
+Full Chapter Roadmap (DO NOT repeat earlier chapters or jump ahead to later chapters):
+${chapterOutlineSummary}
+
+YOUR ASSIGNMENT — Chapter ${ch.index}: "${ch.chapterTitle}"
+Goal: ${ch.keyObjective}
+Target Scenes in this chapter: EXACTLY ${ch.sceneCount} scenes
+Target Chapter Duration: ~${ch.durationSec} seconds (~${chWords} spoken words across these ${ch.sceneCount} scenes; ~${Math.round(chWords / ch.sceneCount)} words per scene, ~${Math.round(ch.durationSec / ch.sceneCount)}s per scene; keep each scene narration under 1,000 characters)
+Aspect Ratio: ${params.orientation || "16:9"}
+Visual Style: ${params.visualStyle || "minimal_line"}
+
+Chapter Continuity Rules:
+- Prefix every scene title with "Ch ${ch.index} · " (e.g. "Ch ${ch.index} · Core Mechanism").
+- Alternate speakers naturally between "${primaryHost}" (primary) and "${companionHost}" (companion).
+${isFirst
+  ? `- Because this is Chapter 1 Scene 1, open in the first 1–2 seconds with a crisp <= 9-word visual hook putting the topic in the first 4 words.`
+  : `- Do NOT re-introduce the video or say "Welcome back". Flow directly from Chapter ${ch.index - 1} into this section.`}
+${isLast
+  ? `- Make the final scene a strong summary takeaway with visualType "cta_card", teasing the connected Shorts mini-series on the channel.`
+  : `- Do NOT conclude the whole video or use "cta_card" yet — transition smoothly toward Chapter ${ch.index + 1}.`}
+
+${buildVisualDirectorRules(primaryHost, companionHost)}`;
+
+        const chRes = await runStructuredJsonAgent<{
+          scenes?: Array<Partial<StoryboardPlanScene>>;
+        }>({
+          taskLabel: `Chapter ${ch.index}/${normalizedChapters.length}: ${ch.chapterTitle.slice(0, 28)}`,
+          systemInstruction,
+          prompt: chPrompt,
+          interactionSchema: {
+            type: "object",
+            properties: {
+              scenes: { type: "array", items: SCENE_ITEM_SCHEMA_JSON },
+            },
+            required: ["scenes"],
+          },
+          genaiSchema: {
+            type: Type.OBJECT,
+            properties: {
+              scenes: { type: Type.ARRAY, items: SCENE_ITEM_GENAI_SCHEMA },
+            },
+            required: ["scenes"],
+          },
+          timeoutMs: 55000,
+        });
+
+        const fallbackDur = ch.durationSec / Math.max(1, ch.sceneCount);
+        const rawList = Array.isArray(chRes.scenes) ? chRes.scenes : [];
+        chapterSceneArrays[chIdx] = rawList.map((s, sIdx) =>
+          normalizeStoryboardScene(s, sIdx, primaryHost, companionHost, fallbackDur)
+        );
+      })
+    );
+  }
+
+  const mergedScenes = chapterSceneArrays.flat().slice(0, 48);
+
+  return {
+    title: String(outline.title || topic || "Long-Form Explainer").trim(),
+    hookSummary: String(outline.hookSummary || "").trim(),
+    voiceDirection: String(outline.voiceDirection || params.narrationStyle || "").trim(),
+    researchSummary,
+    researchSources,
+    scenes: mergedScenes,
+  };
+}
+
+export async function extendStoryboardScenes(params: {
+  topic: string;
+  audience?: string;
+  visualStyle?: string;
+  characterName?: string;
+  companionName?: string;
+  researchSummary?: string;
+  existingSceneTitles: string[];
+  lastNarration?: string;
+  addDurationSec?: number;
+}): Promise<{ scenes: StoryboardPlanScene[] }> {
+  const addDurationSec = Math.max(20, Math.min(360, Number(params.addDurationSec) || 60));
+  const sceneCount = Math.max(2, Math.min(10, Math.round(addDurationSec / 22)));
+  const primaryHost = (params.characterName || "Javi").trim() || "Javi";
+  const companionHost = (
+    params.companionName || (primaryHost === "Alex" ? "Maya" : "Alex")
+  ).trim();
+  const targetWords = Math.round((addDurationSec / 60) * 150);
+
+  const systemInstruction = `You are an expert dual-host stickman animation director expanding an existing educational video with ${primaryHost} and ${companionHost}. Return valid structured JSON.`;
+
+  const prompt = `Write ${sceneCount} new continuation scenes (~${addDurationSec} seconds / ~${targetWords} spoken words total) to extend an existing stickman video.
+Topic: ${params.topic}
+Audience: ${params.audience || "Curious learners"}
+Visual Style: ${params.visualStyle || "minimal_line"}
+Research Context: ${params.researchSummary || "Use accurate technical details."}
+
+Existing Scene Sequence (do NOT repeat these; deepen the explanation with a fresh angle, practical example, common pitfall, or real-world comparison):
+${params.existingSceneTitles.map((t, i) => `${i + 1}. ${t}`).join("\n")}
+
+Last Spoken Line Before Extension:
+"${params.lastNarration || ""}"
+
+Rules:
+- Generate EXACTLY ${sceneCount} engaging scenes alternating between "${primaryHost}" (primary) and "${companionHost}" (companion).
+- Keep total duration around ${addDurationSec} seconds (~${Math.round(addDurationSec / sceneCount)}s each).
+- Do NOT use "cta_card" unless closing out cleanly; focus on deep insight, example, or myth-busting.
+
+${buildVisualDirectorRules(primaryHost, companionHost)}`;
+
+  const res = await runStructuredJsonAgent<{
+    scenes?: Array<Partial<StoryboardPlanScene>>;
+  }>({
+    taskLabel: `Extend (+${addDurationSec}s): ${params.topic.slice(0, 32)}`,
+    systemInstruction,
+    prompt,
+    interactionSchema: {
+      type: "object",
+      properties: {
+        scenes: { type: "array", items: SCENE_ITEM_SCHEMA_JSON },
+      },
+      required: ["scenes"],
+    },
+    genaiSchema: {
+      type: Type.OBJECT,
+      properties: {
+        scenes: { type: Type.ARRAY, items: SCENE_ITEM_GENAI_SCHEMA },
+      },
+      required: ["scenes"],
+    },
+    timeoutMs: 45000,
+  });
+
+  const fallbackDur = addDurationSec / sceneCount;
+  const scenes = (Array.isArray(res.scenes) ? res.scenes : []).map((s, idx) =>
+    normalizeStoryboardScene(s, idx, primaryHost, companionHost, fallbackDur)
+  );
+
+  return { scenes };
 }

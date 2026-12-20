@@ -119,7 +119,7 @@ export function TopNav({
             <button
               type="button"
               onClick={onNewProject}
-              title="Create a new short video project (Cmd/Ctrl + N)"
+              title="Create a new short or long-form video project (30s to 15 min)"
               className="min-h-[38px] inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs sm:text-sm font-semibold text-white bg-[#121316] hover:bg-[#26282e] rounded-lg transition-[background-color,transform] duration-150 hover:-translate-y-px active:translate-y-px active:scale-[0.985] whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#15803d] focus-visible:ring-offset-2"
             >
               <Plus className="w-4 h-4 shrink-0" aria-hidden="true" />

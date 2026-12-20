@@ -218,6 +218,61 @@ export function scheduleBackgroundMusic(
 
   const chords = chordSets[mood];
   const stepSec = mood === "energetic" ? 1.5 : mood === "technology" ? 2.0 : 2.5;
+
+  // For long-form videos (>45s), pre-synthesize a seamless 4-chord PCM loop buffer
+  // so 5–15 minute mixes only need a single AudioBufferSourceNode instead of thousands of oscillators.
+  if (totalDurationSec > 45) {
+    const cycleSec = stepSec * chords.length;
+    const sr = ctx.sampleRate || 24000;
+    const totalSamples = Math.max(1, Math.round(cycleSec * sr));
+    const loopBuf = ctx.createBuffer(1, totalSamples, sr);
+    const out = loopBuf.getChannelData(0);
+    const hasPulse = mood === "technology" || mood === "energetic";
+
+    for (let i = 0; i < totalSamples; i++) {
+      const tGlobal = i / sr;
+      const stepIdxLocal = Math.min(chords.length - 1, Math.floor(tGlobal / stepSec));
+      const tLocal = tGlobal - stepIdxLocal * stepSec;
+      const chord = chords[stepIdxLocal];
+
+      const attack = Math.min(1, tLocal / Math.min(0.25, stepSec * 0.3));
+      const release = Math.min(1, Math.max(0, (stepSec - tLocal) / Math.min(0.25, stepSec * 0.3)));
+      const padEnv = 0.085 * Math.min(attack, release);
+
+      let sample = 0;
+      for (const freq of chord) {
+        if (mood === "technology") {
+          const phase = (tGlobal * freq) % 1;
+          const tri = 4 * Math.abs(phase - 0.5) - 1;
+          sample += tri * padEnv;
+        } else {
+          sample += Math.sin(2 * Math.PI * freq * tGlobal) * padEnv;
+        }
+      }
+
+      if (hasPulse) {
+        const pulseIdx = Math.floor(tLocal / 0.5);
+        const pt = tLocal - pulseIdx * 0.5;
+        if (pt >= 0 && pt < 0.22) {
+          const pAttack = Math.min(1, pt / 0.02);
+          const pDecay = Math.exp(-pt * 14);
+          const pFreq = chord[pulseIdx % chord.length] * 2;
+          sample += Math.sin(2 * Math.PI * pFreq * tGlobal) * 0.055 * pAttack * pDecay;
+        }
+      }
+
+      out[i] = Math.max(-0.9, Math.min(0.9, sample));
+    }
+
+    const loopSrc = ctx.createBufferSource();
+    loopSrc.buffer = loopBuf;
+    loopSrc.loop = true;
+    loopSrc.connect(musicGain);
+    loopSrc.start(startAt);
+    loopSrc.stop(startAt + totalDurationSec + 0.05);
+    return;
+  }
+
   let elapsed = 0;
   let stepIdx = 0;
 

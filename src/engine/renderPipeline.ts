@@ -246,13 +246,15 @@ async function tryRenderH264Stream(options: {
         videoFrame.close();
       }
 
-      const pct = 5 + Math.round(((i + 1) / totalFrames) * 40);
-      onProgress({
-        stage: "frames",
-        percent: pct,
-        message: `Encoding frame ${i + 1} / ${totalFrames} (${width}×${height} @ ${fps}fps)`,
-      });
-      await yieldToUi();
+      if ((i & 3) === 3 || i === totalFrames - 1) {
+        const pct = 5 + Math.round(((i + 1) / totalFrames) * 40);
+        onProgress({
+          stage: "frames",
+          percent: pct,
+          message: `Encoding frame ${i + 1} / ${totalFrames} (${width}×${height} @ ${fps}fps)`,
+        });
+        await yieldToUi();
+      }
     }
 
     await encoder.flush();
@@ -461,13 +463,15 @@ async function renderBinaryFrameBatches(options: {
     const bytes = new Uint8Array(await blob.arrayBuffer());
     batch.push({ index: i, bytes });
 
-    const pct = 5 + Math.round(((i + 1) / totalFrames) * 58);
-    onProgress({
-      stage: "frames",
-      percent: pct,
-      message: `Rendering frame ${i + 1} / ${totalFrames} (${width}×${height} @ ${fps}fps)`,
-    });
-    await yieldToUi();
+    if ((i & 3) === 3 || i === totalFrames - 1) {
+      const pct = 5 + Math.round(((i + 1) / totalFrames) * 58);
+      onProgress({
+        stage: "frames",
+        percent: pct,
+        message: `Rendering frame ${i + 1} / ${totalFrames} (${width}×${height} @ ${fps}fps)`,
+      });
+      await yieldToUi();
+    }
 
     if (batch.length >= batchSize || i === totalFrames - 1) {
       if (pendingUpload) {
@@ -581,19 +585,38 @@ export async function runRealMp4Render(options: {
   });
 
   const mixed = await buildMixedProjectAudioWavBytes(project);
-  const audioUploadRes = await fetchWithRetry(
-    `/api/render/${jobId}/audio-bin`,
-    {
-      method: "POST",
-      headers: { "Content-Type": "application/octet-stream" },
-      body: mixed.wavBytes.slice().buffer,
-    },
-    signal,
-    45000,
-    3
+  const audioChunkBytes = 2 * 1024 * 1024;
+  const totalAudioChunks = Math.max(
+    1,
+    Math.ceil(mixed.wavBytes.length / audioChunkBytes)
   );
-  if (!audioUploadRes.ok) {
-    throw new Error("Failed to upload mixed audio master.");
+  for (let cIdx = 0; cIdx < totalAudioChunks; cIdx++) {
+    const start = cIdx * audioChunkBytes;
+    const end = Math.min(mixed.wavBytes.length, start + audioChunkBytes);
+    const slice = mixed.wavBytes.subarray(start, end);
+    if (totalAudioChunks > 1) {
+      onProgress({
+        stage: "audio",
+        percent: 76 + Math.round(((cIdx + 1) / totalAudioChunks) * 8),
+        message: `Uploading mixed audio track (${Math.round(
+          end / (1024 * 1024)
+        )} / ${Math.max(1, Math.round(mixed.wavBytes.length / (1024 * 1024)))} MB)...`,
+      });
+    }
+    const audioUploadRes = await fetchWithRetry(
+      `/api/render/${jobId}/audio-bin?append=${cIdx > 0 ? "1" : "0"}`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/octet-stream" },
+        body: slice.slice().buffer,
+      },
+      signal,
+      60000,
+      3
+    );
+    if (!audioUploadRes.ok) {
+      throw new Error("Failed to upload mixed audio master.");
+    }
   }
 
   onProgress({
@@ -612,7 +635,7 @@ export async function runRealMp4Render(options: {
       body: JSON.stringify({ fps, ext: frameExt }),
     },
     signal,
-    180000,
+    900000,
     1
   );
 

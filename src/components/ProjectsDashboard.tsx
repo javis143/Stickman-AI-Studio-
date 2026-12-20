@@ -18,6 +18,14 @@ interface ProjectsDashboardProps {
   onLoadLedTestProject: () => void;
 }
 
+function formatDurationLabel(seconds: number): string {
+  const s = Math.max(0, seconds);
+  if (s < 60) return `${s.toFixed(s % 1 === 0 ? 0 : 1)}s`;
+  const mins = Math.floor(s / 60);
+  const rem = Math.round(s % 60);
+  return rem === 0 ? `${mins}m` : `${mins}m ${rem}s`;
+}
+
 export function ProjectsDashboard({
   projects,
   characters,
@@ -75,15 +83,23 @@ export function ProjectsDashboard({
         <div className="flex flex-wrap items-center justify-between gap-4 pb-5 border-b border-[#e3e4df]">
           <div>
             <h1 className="text-lg sm:text-xl font-display font-bold text-[#121316]">
-              Custom Video Presets &amp; Standalone Projects
+              Short &amp; Long-Form Video Presets
             </h1>
             <p className="mt-1 text-xs sm:text-sm text-[#6e737d]">
-              Create custom one-off stickman videos outside the 60-video Shorts queue or open the LED Resistor test project.
+              Create custom stickman videos from 30-second Shorts up to 30-minute chaptered YouTube explainers, or open the LED Resistor test project.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2.5">
             <StudioButton variant="secondary" size="sm" onClick={onLoadLedTestProject}>
               Open LED Test Project
+            </StudioButton>
+            <StudioButton
+              variant="secondary"
+              size="sm"
+              icon={<Plus className="w-3.5 h-3.5" aria-hidden="true" />}
+              onClick={() => onCreateNew("youtube_deep_dive")}
+            >
+              Long Video (5–30 min)
             </StudioButton>
             <StudioButton
               variant="accent"
@@ -96,7 +112,7 @@ export function ProjectsDashboard({
           </div>
         </div>
 
-        <div className="mt-5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
+        <div className="mt-5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
           {PRODUCTION_PRESETS.map((preset) => (
             <button
               key={preset.id}
@@ -105,7 +121,7 @@ export function ProjectsDashboard({
               className="text-left p-4 rounded-lg border border-[#e3e4df] hover:border-[#15803d] hover:bg-[#ecfdf5]/30 transition-colors cursor-pointer"
             >
               <div className="text-xs font-mono tabular-nums text-[#6e737d]">
-                {preset.aspectRatio} · {preset.durationSec}s · {preset.platform}
+                {preset.aspectRatio} · {formatDurationLabel(preset.durationSec)} · {preset.platform}
               </div>
               <div className="mt-1.5 text-sm font-display font-semibold text-[#121316]">
                 {preset.label}
@@ -225,7 +241,7 @@ export function ProjectsDashboard({
                           {proj.scenes.length} ({voicedCount} voiced)
                         </td>
                         <td className="py-3 px-4 text-right font-mono text-xs tabular-nums text-[#4a4e57] whitespace-nowrap">
-                          {dur.toFixed(1)}s
+                          {formatDurationLabel(dur)}
                         </td>
                         <td className="py-3 px-4 text-xs whitespace-nowrap">
                           {proj.lastRender?.probe.verified ? (
@@ -323,7 +339,7 @@ export function ProjectsDashboard({
                       </span>
                     </div>
                     <div className="text-xs font-mono tabular-nums text-[#6e737d]">
-                      {proj.aspectRatio} · {proj.scenes.length} scenes · {dur.toFixed(1)}s
+                      {proj.aspectRatio} · {proj.scenes.length} scenes · {formatDurationLabel(dur)}
                     </div>
                     <div className="flex flex-wrap items-center gap-2">
                       <StudioButton

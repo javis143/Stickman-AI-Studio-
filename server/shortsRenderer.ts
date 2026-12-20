@@ -1147,10 +1147,10 @@ function drawCaptionOverlay(
 ): void {
   if (!cue || !cue.text.trim()) return;
 
-  // Keep captions above bottom 22% YouTube Shorts / Reels UI chrome and centered in 80% horizontal safe zone
-  const fontSize = Math.round(width * 0.044);
-  const yCenter = height * 0.752;
-  const maxWidth = width * 0.78;
+  // Mobile-first safe-zone captions (81.7% watch on phones): larger high-contrast text centered away from edges & Shorts UI
+  const fontSize = Math.round(width * 0.05);
+  const yCenter = height * 0.742;
+  const maxWidth = width * 0.72;
 
   ctx.save();
   ctx.font = `700 ${fontSize}px sans-serif`;
@@ -1173,11 +1173,11 @@ function drawCaptionOverlay(
 
   const lineHeight = fontSize * 1.28;
   const totalH = lines.length * lineHeight;
-  const boxPadX = 30;
-  const boxPadY = 16;
+  const boxPadX = 32;
+  const boxPadY = 18;
   const widest = Math.max(...lines.map((l) => ctx.measureText(l).width));
 
-  ctx.fillStyle = "rgba(15, 23, 42, 0.90)";
+  ctx.fillStyle = "rgba(15, 23, 42, 0.94)";
   drawRoundedRect(
     ctx,
     width / 2 - widest / 2 - boxPadX,
@@ -1331,12 +1331,12 @@ export async function renderShortServerMp4(options: {
 
     const titleY = height * 0.138;
     ctx.fillStyle = JAVI_PALETTE.ink;
-    ctx.font = `700 ${Math.round(width * 0.046)}px sans-serif`;
+    ctx.font = `700 ${Math.round(width * 0.049)}px sans-serif`;
     ctx.fillText(
       currentScene.headline || currentScene.title,
       width / 2,
       titleY,
-      width * 0.80
+      width * 0.74
     );
 
     ctx.strokeStyle = JAVI_PALETTE.green;
@@ -1346,16 +1346,16 @@ export async function renderShortServerMp4(options: {
     ctx.lineTo(width / 2 + 54, titleY + 20);
     ctx.stroke();
 
-    // Diagram zone (upper-mid, inset horizontally to clear right-side Shorts engagement icons)
+    // Mobile-first safe-zone diagram box (centered clear of right-side Shorts/TikTok buttons & left margin)
     drawSceneVisualBox(
       ctx,
       currentScene,
       imageCache,
       localTime,
       sceneDur,
-      width * 0.06,
+      width * 0.08,
       height * 0.172,
-      width * 0.82,
+      width * 0.76,
       height * 0.305
     );
 
@@ -1466,13 +1466,16 @@ export async function runShortsQualityChecks(options: {
   const { job, probe, mp4DiskPath } = options;
   const checks: ShortsQaCheck[] = [];
 
-  // 1. Duration 30-60s range (accept 25s..65s cleanly)
-  const durationOk = probe.durationSec >= 25 && probe.durationSec <= 65;
+  // 1. Duration matches configured target (supports 30s Shorts up to 600s / 10m vertical explainers)
+  const targetSec = Math.max(30, Math.min(600, Number(job.targetDurationSec) || 45));
+  const minOk = targetSec <= 60 ? 25 : Math.round(targetSec * 0.68);
+  const maxOk = targetSec <= 60 ? 68 : Math.round(targetSec * 1.28);
+  const durationOk = probe.durationSec >= minOk && probe.durationSec <= maxOk;
   checks.push({
     id: "duration",
-    label: "Duration within 30–60 second target",
+    label: `Duration within ${targetSec <= 60 ? "30–60s" : `${targetSec}s`} target range`,
     passed: durationOk,
-    detail: `Measured ${probe.durationSec.toFixed(1)}s (target ${job.targetDurationSec || 45}s, 30–60s range)`,
+    detail: `Measured ${probe.durationSec.toFixed(1)}s (target ${targetSec}s, accepted ${minOk}–${maxOk}s)`,
   });
 
   // 2. Vertical 9:16 & 1080x1920 resolution

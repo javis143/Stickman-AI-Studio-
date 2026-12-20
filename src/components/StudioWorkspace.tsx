@@ -100,6 +100,15 @@ function formatClock(sec: number): string {
   )}.${tenths}`;
 }
 
+function formatTimelineTotal(sec: number): string {
+  const s = Math.max(0, sec);
+  if (s < 60) return `${s.toFixed(1)}s`;
+  const mins = Math.floor(s / 60);
+  const rem = Math.round(s % 60);
+  if (rem === 60) return `${mins + 1}m 00s`;
+  return `${mins}m ${String(rem).padStart(2, "0")}s`;
+}
+
 function createBrowserAudioContext(): AudioContext {
   const AudioCtx =
     window.AudioContext ||
@@ -157,6 +166,7 @@ export function StudioWorkspace({
   const [showResearchBrief, setShowResearchBrief] = useState(false);
   const [imageLoadTick, setImageLoadTick] = useState(0);
   const [isBatchVoicing, setIsBatchVoicing] = useState(false);
+  const [isExtendingScenes, setIsExtendingScenes] = useState(false);
   const [batchProgress, setBatchProgress] = useState<string | null>(null);
   const [translatingLanguage, setTranslatingLanguage] = useState<string | null>(null);
   const [selectedTargetLang, setSelectedTargetLang] = useState("Spanish");
@@ -638,6 +648,159 @@ export function StudioWorkspace({
       .filter((s) => s.id !== sceneId)
       .map((s, i) => ({ ...s, order: i + 1 }));
     updateProjectWithSyncedCaptions({ scenes: filtered }, true);
+  };
+
+  const handleExtendProjectScenes = async (addDurationSec = 60) => {
+    const curProj = projectRef.current;
+    if (curProj.scenes.length >= 48) {
+      setStudioError(
+        "Project already has near the 50-scene cloud sync limit. Increase scene durations (up to 120s) or split into a second episode."
+      );
+      return;
+    }
+
+    setStudioError(null);
+    setIsExtendingScenes(true);
+    try {
+      const hasClosingCta =
+        curProj.scenes.length > 1 &&
+        curProj.scenes[curProj.scenes.length - 1]?.visualType === "cta_card";
+      const baseScenes = hasClosingCta
+        ? curProj.scenes.slice(0, -1)
+        : curProj.scenes;
+      const closingCta = hasClosingCta
+        ? curProj.scenes[curProj.scenes.length - 1]
+        : null;
+
+      const res = await fetch("/api/studio/extend-scenes", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          topic: curProj.topic,
+          audience: curProj.audience,
+          visualStyle: curProj.visualStyle,
+          characterName: activeChar?.name || "Javi",
+          companionName: companionChar.name,
+          researchSummary: curProj.researchSummary,
+          existingSceneTitles: baseScenes.map((s) => s.title),
+          lastNarration: baseScenes[baseScenes.length - 1]?.narration || "",
+          addDurationSec,
+        }),
+      });
+
+      const data = (await res.json()) as {
+        scenes?: Array<{
+          title?: string;
+          speaker?: "primary" | "companion";
+          speakerName?: string;
+          narration?: string;
+          durationSec?: number;
+          visualType?: SceneVisualType;
+          characterAction?: CharacterAction;
+          characterEmotion?: CharacterEmotion;
+          companionAction?: CharacterAction;
+          companionEmotion?: CharacterEmotion;
+          cameraMotion?: CameraMotion;
+          transition?: SceneTransition;
+          sfx?: SfxType;
+          headline?: string;
+          diagramLabels?: string[];
+          visualMetaphor?: string;
+          imagePrompt?: string;
+          componentPhotoQuery?: string;
+          modelVideoPrompt?: string;
+        }>;
+        error?: string;
+      };
+
+      if (!res.ok || !Array.isArray(data.scenes) || data.scenes.length === 0) {
+        throw new Error(data.error || "Failed to generate continuation scenes.");
+      }
+
+      const maxAddable = Math.max(1, 50 - curProj.scenes.length);
+      const stamp = Date.now();
+      const addedScenes: Scene[] = data.scenes
+        .slice(0, maxAddable)
+        .map((s, idx) => {
+          const speaker = s.speaker === "companion" ? "companion" : "primary";
+          const speakerName =
+            s.speakerName ||
+            (speaker === "companion"
+              ? companionChar.name
+              : activeChar?.name || "Javi");
+          return {
+            id: `${curProj.id}_ext_${stamp}_${idx + 1}`,
+            order: baseScenes.length + idx + 1,
+            title: s.title || `Continuation ${idx + 1}`,
+            speaker,
+            speakerName,
+            narration: s.narration || "",
+            durationSec: Math.max(2, Math.min(120, Number(s.durationSec) || 12)),
+            visualType: s.visualType || "custom_illustration",
+            characterAction: s.characterAction || "explaining",
+            characterEmotion: s.characterEmotion || "neutral",
+            companionAction:
+              s.companionAction ||
+              (speaker === "companion" ? "thinking" : "explaining"),
+            companionEmotion:
+              s.companionEmotion ||
+              (speaker === "companion" ? "confused" : "focused"),
+            cameraMotion: s.cameraMotion || "slow_push",
+            transition: s.transition || "fade",
+            sfx: s.sfx || "pop",
+            sfxVolume: 0.6,
+            headline: s.headline || s.title || "",
+            diagramLabels: Array.isArray(s.diagramLabels)
+              ? s.diagramLabels
+              : [],
+            visualMetaphor: s.visualMetaphor || "",
+            imagePrompt: s.imagePrompt || s.visualMetaphor || s.title || "",
+            componentPhotoQuery: s.componentPhotoQuery || "",
+            imageMode: "realistic",
+            modelVideoPrompt: s.modelVideoPrompt || "",
+          };
+        });
+
+      // Best-effort source visuals for newly extended visual scenes
+      const imageTargets = addedScenes.filter(
+        (s) =>
+          s.visualType === "custom_illustration" ||
+          s.visualType === "character_scene" ||
+          s.visualType === "diagram_flow"
+      );
+      for (let i = 0; i < imageTargets.length; i += 3) {
+        const chunk = imageTargets.slice(i, i + 3);
+        await Promise.all(
+          chunk.map(async (sc) => {
+            try {
+              const vis = await requestSceneIllustration(sc, false, "realistic");
+              sc.imageUrl = vis.imageUrl;
+              sc.imageMode = vis.imageMode;
+              sc.imageSourceLabel = vis.imageSourceLabel;
+            } catch {
+              // Keep scene usable with stickman/diagram rendering if visual fetch fails
+            }
+          })
+        );
+      }
+
+      const merged = [
+        ...baseScenes,
+        ...addedScenes,
+        ...(closingCta ? [closingCta] : []),
+      ].map((s, idx) => ({ ...s, order: idx + 1 }));
+
+      updateProjectWithSyncedCaptions({ scenes: merged }, true);
+      if (addedScenes[0]) {
+        setSelectedSceneId(addedScenes[0].id);
+      }
+    } catch (err) {
+      setStudioError(
+        err instanceof Error ? err.message : "Failed to extend scenes."
+      );
+    } finally {
+      setIsExtendingScenes(false);
+    }
   };
 
   const synthesizeSceneVoice = async (
@@ -1617,7 +1780,8 @@ export function StudioWorkspace({
                 Production Timeline
               </h2>
               <span className="text-xs font-mono tabular-nums text-slate-500">
-                {project.scenes.length} scenes · {totalDuration.toFixed(1)}s
+                {project.scenes.length} scenes ·{" "}
+                {formatTimelineTotal(totalDuration)}
               </span>
             </div>
 
@@ -1856,6 +2020,52 @@ export function StudioWorkspace({
                     </button>
                     <button
                       type="button"
+                      onClick={() => void handleExtendProjectScenes(60)}
+                      disabled={isExtendingScenes || project.scenes.length >= 48}
+                      title={
+                        project.scenes.length >= 48
+                          ? "Maximum 50 scenes reached for cloud sync"
+                          : "Use AI to write and append ~1 minute of new continuation scenes"
+                      }
+                      className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 disabled:opacity-50 border border-blue-200 rounded cursor-pointer whitespace-nowrap shrink-0"
+                    >
+                      {isExtendingScenes ? (
+                        <Loader2 className="w-3 h-3 animate-spin" aria-hidden="true" />
+                      ) : (
+                        <Sparkles className="w-3 h-3" aria-hidden="true" />
+                      )}
+                      <span>
+                        {isExtendingScenes ? "Extending..." : "+1m"}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleExtendProjectScenes(180)}
+                      disabled={isExtendingScenes || project.scenes.length >= 45}
+                      title={
+                        project.scenes.length >= 45
+                          ? "Near 50-scene cloud sync limit"
+                          : "Use AI to write and append ~3 minutes of deeper continuation scenes"
+                      }
+                      className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 disabled:opacity-50 border border-emerald-200 rounded cursor-pointer whitespace-nowrap shrink-0"
+                    >
+                      <span>+3m</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleExtendProjectScenes(300)}
+                      disabled={isExtendingScenes || project.scenes.length >= 42}
+                      title={
+                        project.scenes.length >= 42
+                          ? "Near 50-scene cloud sync limit"
+                          : "Use AI to write and append ~5 minutes of deep-dive continuation scenes"
+                      }
+                      className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold text-emerald-800 bg-emerald-50 hover:bg-emerald-100 disabled:opacity-50 border border-emerald-200 rounded cursor-pointer whitespace-nowrap shrink-0"
+                    >
+                      <span>+5m</span>
+                    </button>
+                    <button
+                      type="button"
                       onClick={handleAddScene}
                       title="Add scene"
                       className="p-1.5 border border-slate-200 rounded text-slate-600 hover:bg-slate-50 cursor-pointer"
@@ -1999,7 +2209,7 @@ export function StudioWorkspace({
                     <input
                       type="number"
                       min={1.5}
-                      max={45}
+                      max={120}
                       step={0.5}
                       value={selectedScene.durationSec}
                       onChange={(e) =>
@@ -2845,6 +3055,16 @@ export function StudioWorkspace({
                     </select>
                   </div>
                 </div>
+
+                {totalDuration >= 120 && (
+                  <div className="px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs text-slate-600">
+                    Long-form video ({formatTimelineTotal(totalDuration)}):{" "}
+                    <span className="font-semibold text-slate-800">
+                      720p @ 24fps
+                    </span>{" "}
+                    is recommended for faster browser encoding and smooth playback.
+                  </div>
+                )}
 
                 {isRendering && renderProgress ? (
                   <div className="p-4 bg-slate-50 border border-slate-200 rounded-lg space-y-2.5">

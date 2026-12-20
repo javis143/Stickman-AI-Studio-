@@ -10,6 +10,7 @@ export const PROJECTS_FILE = path.join(STORAGE_ROOT, "projects.json");
 export const CHARACTERS_FILE = path.join(STORAGE_ROOT, "characters.json");
 export const AGENT_TELEMETRY_FILE = path.join(STORAGE_ROOT, "agent_telemetry.json");
 export const SHORTS_STORE_FILE = path.join(STORAGE_ROOT, "shorts_studio.json");
+export const VIDIQ_SEO_CACHE_FILE = path.join(STORAGE_ROOT, "vidiq_seo_cache.json");
 export const AUDIO_DIR = path.join(STORAGE_ROOT, "audio");
 export const IMAGES_DIR = path.join(STORAGE_ROOT, "images");
 export const RENDERS_DIR = path.join(STORAGE_ROOT, "renders");

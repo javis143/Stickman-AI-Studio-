@@ -31,6 +31,10 @@ import {
 interface NewProjectWizardProps {
   characters: StickmanCharacter[];
   initialPresetId?: string;
+  initialTopic?: string;
+  initialSourceText?: string;
+  initialName?: string;
+  initialDurationSec?: number;
   onClose: () => void;
   onCreateProject: (project: Project, autoRunVoiceAndRender: boolean) => void;
 }
@@ -38,6 +42,10 @@ interface NewProjectWizardProps {
 export function NewProjectWizard({
   characters,
   initialPresetId,
+  initialTopic,
+  initialSourceText,
+  initialName,
+  initialDurationSec,
   onClose,
   onCreateProject,
 }: NewProjectWizardProps) {
@@ -45,14 +53,14 @@ export function NewProjectWizard({
     PRODUCTION_PRESETS.find((p) => p.id === initialPresetId) ||
     PRODUCTION_PRESETS[0];
 
-  const [name, setName] = useState("");
-  const [topic, setTopic] = useState("");
-  const [sourceText, setSourceText] = useState("");
+  const [name, setName] = useState(initialName || "");
+  const [topic, setTopic] = useState(initialTopic || "");
+  const [sourceText, setSourceText] = useState(initialSourceText || "");
   const [audience, setAudience] = useState(
     "Curious beginners on social video"
   );
   const [targetDurationSec, setTargetDurationSec] = useState<number>(
-    preset.durationSec
+    initialDurationSec || preset.durationSec
   );
   const [aspectRatio, setAspectRatio] = useState<AspectRatio>(
     preset.aspectRatio
@@ -78,9 +86,21 @@ export function NewProjectWizard({
   const [imagePreference, setImagePreference] =
     useState<SceneImageMode>("realistic");
 
+  const [selectedPresetId, setSelectedPresetId] = useState<string>(preset.id);
   const [isPlanning, setIsPlanning] = useState(false);
   const [planningStatus, setPlanningStatus] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+
+  const handleSelectPreset = (nextPresetId: string) => {
+    setSelectedPresetId(nextPresetId);
+    const chosen = PRODUCTION_PRESETS.find((p) => p.id === nextPresetId);
+    if (!chosen) return;
+    setTargetDurationSec(chosen.durationSec);
+    setAspectRatio(chosen.aspectRatio);
+    setPlatform(chosen.platform);
+    setVisualStyle(chosen.visualStyle);
+    setMusicMood(chosen.musicMood);
+  };
 
   const selectedChar =
     characters.find((c) => c.id === characterId) || characters[0];
@@ -99,7 +119,11 @@ export function NewProjectWizard({
 
     setError(null);
     setIsPlanning(true);
-    setPlanningStatus("Researching topic & planning scenes...");
+    setPlanningStatus(
+      targetDurationSec >= 180
+        ? `Researching topic & planning ${Math.round(targetDurationSec / 60)}-minute chaptered storyboard...`
+        : "Researching topic & planning scenes..."
+    );
 
     try {
       const res = await fetch("/api/studio/generate-plan", {
@@ -217,8 +241,8 @@ export function NewProjectWizard({
           `Image Agent sourcing realistic visuals (0/${targetIndices.length})...`
         );
 
-        for (let i = 0; i < targetIndices.length; i += 2) {
-          const chunk = targetIndices.slice(i, i + 2);
+        for (let i = 0; i < targetIndices.length; i += 3) {
+          const chunk = targetIndices.slice(i, i + 3);
           await Promise.all(
             chunk.map(async (sceneIdx) => {
               const sc = scenes[sceneIdx];
@@ -402,6 +426,27 @@ export function NewProjectWizard({
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div className="sm:col-span-2">
               <label
+                htmlFor="wiz-preset"
+                className="block text-xs font-semibold text-slate-700 mb-1.5"
+              >
+                Format &amp; Length Preset
+              </label>
+              <select
+                id="wiz-preset"
+                value={selectedPresetId}
+                onChange={(e) => handleSelectPreset(e.target.value)}
+                className="w-full px-3 py-2 text-xs font-medium text-slate-900 bg-slate-50 border border-slate-200 rounded-lg focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-600"
+              >
+                {PRODUCTION_PRESETS.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.label} · {p.aspectRatio} · {p.platform} — {p.summary}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="sm:col-span-2">
+              <label
                 htmlFor="wiz-topic"
                 className="block text-xs font-semibold text-slate-700 mb-1.5"
               >
@@ -412,7 +457,11 @@ export function NewProjectWizard({
                 type="text"
                 value={topic}
                 onChange={(e) => setTopic(e.target.value)}
-                placeholder='e.g. "Explain how a solar panel works in 45 seconds"'
+                placeholder={
+                  targetDurationSec >= 180
+                    ? 'e.g. "How solar inverters, batteries, and MPPT controllers power a home"'
+                    : 'e.g. "Explain how a solar panel works in 45 seconds"'
+                }
                 className="w-full px-3.5 py-2 text-sm text-slate-900 bg-slate-50 border border-slate-200 rounded-lg focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-600"
               />
             </div>
@@ -476,7 +525,14 @@ export function NewProjectWizard({
               </label>
               <select
                 value={targetDurationSec}
-                onChange={(e) => setTargetDurationSec(Number(e.target.value))}
+                onChange={(e) => {
+                  const nextSec = Number(e.target.value);
+                  setTargetDurationSec(nextSec);
+                  if (nextSec >= 180 && platform === "YouTube Shorts") {
+                    setPlatform("YouTube");
+                    setAspectRatio("16:9");
+                  }
+                }}
                 className="w-full px-2.5 py-2 text-xs font-medium text-slate-900 bg-white border border-slate-200 rounded-lg"
               >
                 <option value={30}>30 seconds</option>
@@ -484,8 +540,13 @@ export function NewProjectWizard({
                 <option value={60}>60 seconds (1 minute)</option>
                 <option value={90}>90 seconds</option>
                 <option value={120}>2 minutes</option>
-                <option value={180}>3 minutes</option>
-                <option value={300}>5 minutes</option>
+                <option value={180}>3 minutes (Long)</option>
+                <option value={300}>5 minutes (Long)</option>
+                <option value={480}>8 minutes (Long)</option>
+                <option value={600}>10 minutes (Long)</option>
+                <option value={900}>15 minutes (Long)</option>
+                <option value={1200}>20 minutes (Masterclass)</option>
+                <option value={1800}>30 minutes (Full Course)</option>
               </select>
             </div>
 
@@ -629,6 +690,35 @@ export function NewProjectWizard({
               </select>
             </div>
           </div>
+
+          {targetDurationSec >= 120 && (
+            <div className="px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-lg text-xs text-slate-600 font-mono tabular-nums flex flex-wrap items-center gap-x-2.5 gap-y-1">
+              <span className="font-sans font-semibold text-slate-800">
+                Long-form chaptered production
+              </span>
+              <span aria-hidden="true">·</span>
+              <span>
+                ~{targetDurationSec <= 120
+                  ? Math.round(targetDurationSec / 7.5)
+                  : Math.max(
+                      14,
+                      Math.min(
+                        48,
+                        Math.round(
+                          targetDurationSec / (targetDurationSec > 900 ? 28 : 16)
+                        )
+                      )
+                    )}{" "}
+                scenes
+              </span>
+              <span aria-hidden="true">·</span>
+              <span>~{Math.round((targetDurationSec / 60) * 150)} spoken words</span>
+              <span aria-hidden="true">·</span>
+              <span className="font-sans">
+                {targetDurationSec >= 180 ? "4–6 structured chapters" : "Extended storyboard"}
+              </span>
+            </div>
+          )}
 
           {/* Mode, Visual Sourcing & Automation Level */}
           <div className="pt-4 border-t border-slate-100 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">

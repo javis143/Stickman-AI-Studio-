@@ -79,6 +79,32 @@ function isShortAudioValid(audioUrl?: string): boolean {
   return fs.existsSync(fullPath) && fs.statSync(fullPath).size > 1000;
 }
 
+function getSeriesTeaserLine(videoNumber: number): string {
+  const teasers: Record<number, string> = {
+    1: "Next up, see the diode that forces electricity to flow one way only.",
+    2: "Next up, crack open your phone charger brick to see four diodes working together.",
+    3: "Next up, see why thick copper wires carry heavy current without melting.",
+    4: "Next up, see what happens inside a wire during an instant short circuit.",
+    5: "Next up, see how one tiny calibrated fuse melts on purpose to stop electrical fires.",
+    6: "Next up, meet the transistor—a solid-state switch with zero moving parts.",
+    7: "Next up, see how an electromagnet relay uses a tiny signal to flip high voltage.",
+    8: "Next up, see why wall outlets use AC while phone batteries rely on DC.",
+    11: "Part 2 is next: wire those same batteries in parallel to double runtime instead.",
+    12: "Next in Part 3: see what happens when one weak battery dies inside the pack.",
+    13: "Next up, see how wire resistance turns racing electrons straight into heat.",
+    14: "Next up, see what's actually inside your phone charger brick and why it warms up.",
+    17: "Next up, see how wireless chargers beam battery power—not just data—through thin air.",
+    24: "Next up, crack open a wired phone charger brick to see how it steps 230V down to 5V.",
+    49: "Next up, see what's actually inside your wired phone charger brick.",
+    50: "Next up, see how wireless charger pads send power across air with zero cables.",
+    51: "Next up, see how your phone's charging chip protects lithium cells from failing early.",
+  };
+  return (
+    teasers[videoNumber] ||
+    "Follow JAVIExplains for the next everyday electronics component breakdown."
+  );
+}
+
 export async function runShortProductionJob(
   videoNumber: number,
   options?: { force?: boolean; restoreMp4Only?: boolean }
@@ -102,7 +128,7 @@ export async function runShortProductionJob(
   const targetDurSec = Math.max(
     30,
     Math.min(
-      60,
+      600,
       Number(target.targetDurationSec) ||
         getAdaptiveTargetDurationSec(videoNumber, target.topic, target.description)
     )
@@ -177,35 +203,54 @@ export async function runShortProductionJob(
       });
       researchSummary = resData.researchSummary;
 
-      // Step 4 & 5: Dual-Host Storyboard & Scene Direction (30 to 60 seconds)
+      // Step 4 & 5: Dual-Host Storyboard & Scene Direction (30s to 600s)
       const isLedTopic = videoNumber === 1;
-      const targetSceneCount = targetDurSec >= 48 ? 7 : targetDurSec >= 40 ? 6 : 5;
+      const targetSceneCount =
+        targetDurSec >= 480
+          ? 22
+          : targetDurSec >= 360
+          ? 18
+          : targetDurSec >= 240
+          ? 14
+          : targetDurSec >= 150
+          ? 10
+          : targetDurSec >= 90
+          ? 8
+          : targetDurSec >= 48
+          ? 7
+          : targetDurSec >= 40
+          ? 6
+          : 5;
       const targetWords = Math.round(targetDurSec * 2.45);
-      const minTargetWords = Math.max(78, targetWords - 12);
-      const maxTargetWords = Math.min(156, targetWords + 12);
+      const minTargetWords = Math.max(78, Math.round(targetWords * 0.85));
+      const maxTargetWords = Math.min(1750, Math.round(targetWords * 1.15));
 
-      const storyboardPrompt = `Create a tight, high-retention ${targetDurSec}-second vertical YouTube Short dual-host dialogue storyboard for JAVI Explains.
+      const seriesTeaser = getSeriesTeaserLine(videoNumber);
+      const storyboardPrompt = `Create a tight, high-retention ${targetDurSec}-second vertical ${targetDurSec > 60 ? "YouTube Short / TikTok / Reels explainer" : "YouTube Short"} dual-host dialogue storyboard for JAVI Explains.
 
 Topic #${videoNumber}: ${target.topic}
 Brief: ${target.description}
 Technical Research Notes:
 ${researchSummary || target.description}
+Series Continuity Teaser for Closing Beat: "${seriesTeaser}"
 
 CHARACTERS ON SCREEN TOGETHER IN EVERY SCENE:
 1. "javi" (Javi — lead educator, confident, enthusiastic, explains core science & mechanics)
 2. "companion" (${companion.name} — ${companion.role}, curious learner who asks sharp beginner questions, voices common misconceptions, and reacts as ideas click)
 
-RETENTION & HUMAN SCRIPT RULES (APPLY STRICTLY):
-- Total spoken narration across ALL ${targetSceneCount} scenes combined MUST be ${minTargetWords} to ${maxTargetWords} words TOTAL (~${targetDurSec} seconds at ~155–165 words/minute; strictly 30–60s).
-- ONE idea per sentence (4 to 14 words per sentence). Vary short 4-word punchy reactions with clear 10–13-word explanations. Address the viewer as "you" (not "people" or "everyone").
+CHANNEL DATA-PROVEN RETENTION, MOBILE & GLOBAL CLARITY RULES (APPLY STRICTLY):
+- GLOBAL INTERNATIONAL ENGLISH: Write in crisp, jargon-free plain English that viewers in the Philippines, India, Italy, South Africa, Poland, UK, Canada, Indonesia, Australia, and US follow instantly. Avoid US-only slang, sports idioms, or unexplained abbreviations. Define any technical unit in plain everyday terms so young learners (13–17, who average 0:23 / 65% retention) and 18–34 core viewers stay locked in.
+- MOBILE-FIRST READABILITY (81.7% WATCH ON PHONES): Keep every scene "headline" <= 5 short words and every item in "diagramLabels" <= 3 words so on-screen text renders huge, high-contrast, and clear on mobile screens.
+- Total spoken narration across ALL ${targetSceneCount} scenes combined MUST be ${minTargetWords} to ${maxTargetWords} words TOTAL (~${targetDurSec} seconds at ~155–165 words/minute). Keep EACH individual scene's spoken narration under 900 characters.
+- ONE idea per sentence (4 to 13 words per sentence). Vary short 4-word punchy reactions with clear 9–12-word explanations. Address the viewer as "you" (not "people" or "everyone").
 - HUMAN VOICE ONLY: NEVER use em-dashes (—), NEVER start with "Today we're talking about", "Let's dive in", or "Have you ever wondered". NEVER use AI filler words ("unlock", "seamless", "game-changer", "delve", "let's explore", "thanks for watching"). Speak like two smart friends at a workbench.
-- Build ${targetSceneCount} crisp conversational beats (~5 to 8 seconds each) alternating between Javi and ${companion.name}:
-  * Scene 1 ("javi" — 3-SECOND HOOK): Spoken line MUST be <= 12 words with the core topic/object in the FIRST 5 words (concrete consequence, misconception flip, or real-world stake). Set headline to a DISTINCT complementary 3–6 word on-screen hook (adds contrast; NEVER repeats the spoken sentence word-for-word).
+- Build ${targetSceneCount} crisp conversational beats (~${Math.max(5, Math.round(targetDurSec / targetSceneCount))} seconds each) alternating between Javi and ${companion.name}:
+  * Scene 1 ("javi" — STRICT 1–2 SECOND HOOK): Spoken line MUST be <= 9 words with the core topic/object in the FIRST 4 words (immediate visual demo, consequence, or mystery—zero slow intro). Set headline to a DISTINCT complementary 3–5 word on-screen hook (adds contrast; NEVER repeats the spoken sentence word-for-word).
   * Scene 2 ("companion"): ${companion.name} immediately voices the exact misconception or blunt question the viewer is thinking ("Wait, why can't we just...?").
-  * Scene 3..${targetSceneCount - 2}: Javi answers ${companion.name} directly with the core physical mechanism + everyday visual analogy. Around the 45–60% mark (middle scene), include a sharp MID-VIDEO RE-HOOK ("Here's the part most people miss...", a surprising number, or a companion interruption) paired with a fresh visualType & sfx beat so viewers stay locked in.
-  * Final scene ("javi"): Crisp 1-sentence practical takeaway or subtle replay loop back to the opening stake. NEVER end with "thanks for watching" or generic "like and subscribe".
+  * Scene 3..${targetSceneCount - 2}: Javi answers ${companion.name} directly with the core physical mechanism + everyday visual analogy. Around the 45–60% mark (middle scene), include a sharp MID-VIDEO RE-HOOK ("Here's the twist most people miss...", a surprising number, or a companion interruption) paired with a fresh visualType & sfx beat so viewers stay locked in past 0:21.
+  * Final scene ("javi"): Crisp 1-sentence practical takeaway PLUS a natural component/mini-series teaser inspired by "${seriesTeaser}" to turn new viewers into returning subscribers. NEVER use generic "thanks for watching" or "like and subscribe".
 - AT LEAST 2 scenes MUST have speaker: "companion" (${companion.name}), and AT LEAST 3 scenes MUST have speaker: "javi" (Javi). NEVER monologue the entire video with only Javi.
-- Keep visual changes crisp every scene (different visualType, cameraMotion, or diagramLabels focus). Every scene headline MUST be <= 6 words and punchy.
+- Keep visual changes crisp every scene (different visualType, cameraMotion, or diagramLabels focus). Every scene headline MUST be <= 5 words and punchy.
 - Visual types available:
   ${
     isLedTopic
@@ -289,7 +334,7 @@ RETENTION & HUMAN SCRIPT RULES (APPLY STRICTLY):
             contents: storyboardPrompt,
             config: {
               systemInstruction:
-                `You are JAVI Explains' lead short-form scriptwriter and animation director. Write tight ${targetDurSec}-second dual-host dialogue between Javi and ${companion.name} with a <=12-word 3-second spoken hook, distinct <=6-word on-screen headlines, a mid-video re-hook, zero em-dashes or AI filler, and verified technical accuracy. Return valid JSON.`,
+                `You are JAVI Explains' lead short-form scriptwriter and animation director. Write tight ${targetDurSec}-second dual-host dialogue between Javi and ${companion.name} in clear, jargon-free international English with a <=9-word 1–2 second spoken hook, mobile-first <=5-word on-screen headlines, a mid-video re-hook, a natural next-component teaser ending, zero em-dashes or AI filler, and verified technical accuracy. Return valid JSON.`,
               responseMimeType: "application/json",
               responseSchema: storyboardSchema,
               ...(model === "gemini-4-hydrogen"
@@ -306,13 +351,14 @@ RETENTION & HUMAN SCRIPT RULES (APPLY STRICTLY):
         }
       );
 
+    const storyboardTimeout = targetDurSec > 180 ? 55000 : 28000;
     let planRes;
     try {
-      planRes = await callStoryboard("gemini-4-hydrogen", 2, 26000);
+      planRes = await callStoryboard("gemini-4-hydrogen", 2, storyboardTimeout);
     } catch {
       await new Promise((r) => setTimeout(r, 1200));
       try {
-        planRes = await callStoryboard("gemini-3.1-flash-lite", 3, 30000);
+        planRes = await callStoryboard("gemini-3.1-flash-lite", 3, storyboardTimeout + 5000);
       } catch (liteErr) {
         const info = extractApiError(liteErr);
         if (info.status !== 503 && info.status !== 429) {
@@ -320,9 +366,9 @@ RETENTION & HUMAN SCRIPT RULES (APPLY STRICTLY):
         }
         await new Promise((r) => setTimeout(r, 4000));
         try {
-          planRes = await callStoryboard("gemini-4-hydrogen", 2, 28000);
+          planRes = await callStoryboard("gemini-4-hydrogen", 2, storyboardTimeout);
         } catch {
-          planRes = await callStoryboard("gemini-3.1-flash-lite", 2, 30000);
+          planRes = await callStoryboard("gemini-3.1-flash-lite", 2, storyboardTimeout + 5000);
         }
       }
     }
@@ -333,7 +379,7 @@ RETENTION & HUMAN SCRIPT RULES (APPLY STRICTLY):
       scenes?: Array<Partial<ShortsScenePlan>>;
     };
 
-    const rawScenes = Array.isArray(parsedPlan.scenes) ? parsedPlan.scenes.slice(0, 8) : [];
+    const rawScenes = Array.isArray(parsedPlan.scenes) ? parsedPlan.scenes.slice(0, 26) : [];
     if (rawScenes.length < 3) {
       throw new Error("Storyboard agent returned fewer than 3 usable scenes.");
     }
@@ -350,7 +396,7 @@ RETENTION & HUMAN SCRIPT RULES (APPLY STRICTLY):
 
         const dur = Math.max(
           2.8,
-          Math.min(11.0, Number(s.durationSec) || Number((targetDurSec / rawScenes.length).toFixed(1)))
+          Math.min(35.0, Number(s.durationSec) || Number((targetDurSec / rawScenes.length).toFixed(1)))
         );
         const cleanNarration = (s.narration || "")
           .replace(/\s*—\s*/g, ", ")
@@ -426,7 +472,7 @@ RETENTION & HUMAN SCRIPT RULES (APPLY STRICTLY):
             (ai) =>
               ai.models.generateContent({
                 model: "gemini-3.1-flash-lite",
-                contents: `Rewrite these ${scenes.length} conversational dual-host YouTube Short lines (between Javi and ${companion.name}) so the TOTAL word count across all lines combined is strictly ${minTargetWords} to ${maxTargetWords} words (target ~${targetDurSec} seconds spoken at a natural pace, staying between 30 and 60 seconds). Preserve each scene's speaker role, technical accuracy, and beginner clarity. Return JSON { "narrations": string[] } with exact length ${scenes.length}.\n\nLines:\n${JSON.stringify(
+                contents: `Rewrite these ${scenes.length} conversational dual-host video lines (between Javi and ${companion.name}) so the TOTAL word count across all lines combined is strictly ${minTargetWords} to ${maxTargetWords} words (target ~${targetDurSec} seconds spoken at a natural conversational pace). Preserve each scene's speaker role, technical accuracy, and beginner clarity. Return JSON { "narrations": string[] } with exact length ${scenes.length}.\n\nLines:\n${JSON.stringify(
                   scenes.map((s) => ({ speaker: s.speakerName || "Javi", narration: s.narration }))
                 )}`,
                 config: {
@@ -647,11 +693,15 @@ RETENTION & HUMAN SCRIPT RULES (APPLY STRICTLY):
     const currentJobObj = jobAfterScenesState.jobs.find(
       (j) => j.videoNumber === videoNumber
     )!;
+    const renderWidth =
+      targetDurSec > 180 ? 720 : initialState.schedule.targetWidth || 1080;
+    const renderHeight =
+      targetDurSec > 180 ? 1280 : initialState.schedule.targetHeight || 1920;
     const renderResult = await renderShortServerMp4({
       job: currentJobObj,
       mixedWavPath,
-      width: initialState.schedule.targetWidth || 1080,
-      height: initialState.schedule.targetHeight || 1920,
+      width: renderWidth,
+      height: renderHeight,
       fps: 24,
     });
 

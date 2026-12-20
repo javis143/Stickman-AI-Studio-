@@ -4,7 +4,7 @@
 1. **Strict Ownership & Email Verification**: All data under `/users/{userId}` belongs strictly to the authenticated creator (`request.auth.uid == userId`) whose Google Sign-In email is verified (`request.auth.token.email_verified == true`).
 2. **Master Gate Parent Integrity**: No subcollection record (`/private/profile`, `/shortsConfig/settings`, `/shorts/{videoId}`, `/projects/{projectId}`) may be created or updated unless the parent `/users/{userId}` anchor document exists and matches `uid == request.auth.uid`.
 3. **PII Isolation**: User email is stored exclusively in `/users/{userId}/private/profile`, never in `/users/{userId}`, `/shorts/{videoId}`, or `/projects/{projectId}`.
-4. **No Binary Video Blobs in Firestore**: `/users/{userId}/shorts/{videoId}` and `/users/{userId}/projects/{projectId}` store only bounded script, scene metadata (max 8 short scenes / max 24 project scenes), QA results (max 15 checks), and probe numbers. MP4 files stay in IndexedDB (`javi_shorts_vault`) / server disk.
+4. **No Binary Video Blobs in Firestore**: `/users/{userId}/shorts/{videoId}` and `/users/{userId}/projects/{projectId}` store only bounded script, scene metadata (max 26 short scenes / max 50 project scenes), QA results (max 15 checks), and probe numbers. MP4 files stay in IndexedDB (`javi_shorts_vault`) / server disk.
 5. **Duplicate & Terminal State Protection**:
    - Once a Short reaches `status == 'approved'`, it is terminally locked against content overwrites or deletions in Firestore.
    - `ownerId`, `videoNumber`/`id`, and `createdAt` are immutable after creation.
@@ -22,5 +22,5 @@
 8. **Path ID Poisoning**: `set(/users/userA/shorts/../../admin, ...)` or >128-char invalid ID.
 9. **Timestamp Forgery**: `set(/users/userA/shorts/v_01, { ..., createdAt: Timestamp("2020-01-01") })`.
 10. **Terminal State Overwrite**: `update(/users/userA/shorts/v_01, { status: "failed" })` when existing `status == "approved"`.
-11. **Value / Resource Exhaustion Poisoning**: `set(/users/userA/shorts/v_01, { ..., scenes: [ ...10 items... ] })` or 10KB `topic` string.
+11. **Value / Resource Exhaustion Poisoning**: `set(/users/userA/shorts/v_01, { ..., scenes: [ ...30 items... ] })` or 10KB `topic` string.
 12. **Deletion / Mass Listing**: `delete(/users/userA/shorts/v_01)` or `list(/users)` as signed-in user.

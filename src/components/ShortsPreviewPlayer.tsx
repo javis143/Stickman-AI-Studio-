@@ -52,7 +52,7 @@ function buildDraftPreviewProject(job: ShortsVideoJob): {
   );
   const targetSec = Math.max(
     30,
-    Math.min(60, job.targetDurationSec || (job.videoNumber % 3 === 0 ? 55 : 42))
+    Math.min(600, job.targetDurationSec || (job.videoNumber % 3 === 0 ? 55 : 42))
   );
   const scale = targetSec / 30;
   let scenes: Scene[];

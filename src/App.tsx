@@ -148,9 +148,13 @@ export default function App() {
     useState<StickmanCharacter[]>(DEFAULT_CHARACTERS);
   const [activeProjectId, setActiveProjectId] = useState<string>("");
   const [wizardOpen, setWizardOpen] = useState(false);
-  const [wizardPresetId, setWizardPresetId] = useState<string | undefined>(
-    undefined
-  );
+  const [wizardSeed, setWizardSeed] = useState<{
+    presetId?: string;
+    topic?: string;
+    sourceText?: string;
+    name?: string;
+    durationSec?: number;
+  }>({});
   const [autoTriggerProduction, setAutoTriggerProduction] = useState(false);
   const [loaded, setLoaded] = useState(false);
 
@@ -496,7 +500,7 @@ export default function App() {
         activeSection={activeSection}
         onSelectSection={setActiveSection}
         onNewProject={() => {
-          setWizardPresetId(undefined);
+          setWizardSeed({});
           setWizardOpen(true);
         }}
       />
@@ -517,7 +521,18 @@ export default function App() {
               </div>
             }
           >
-            {activeSection === "shorts" && <ShortsStudio />}
+            {activeSection === "shorts" && (
+              <ShortsStudio
+                onCreateLongVideo={() => {
+                  setWizardSeed({ presetId: "youtube_deep_dive" });
+                  setWizardOpen(true);
+                }}
+                onLaunchProjectWizard={(seed) => {
+                  setWizardSeed(seed);
+                  setWizardOpen(true);
+                }}
+              />
+            )}
 
             {activeSection === "dashboard" && (
               <ProjectsDashboard
@@ -531,7 +546,7 @@ export default function App() {
                 onDuplicateProject={handleDuplicateProject}
                 onDeleteProject={handleDeleteProject}
                 onCreateNew={(presetId) => {
-                  setWizardPresetId(presetId);
+                  setWizardSeed({ presetId });
                   setWizardOpen(true);
                 }}
                 onLoadLedTestProject={handleLoadLedTestProject}
@@ -595,7 +610,11 @@ export default function App() {
         <Suspense fallback={null}>
           <NewProjectWizard
             characters={characters}
-            initialPresetId={wizardPresetId}
+            initialPresetId={wizardSeed.presetId}
+            initialTopic={wizardSeed.topic}
+            initialSourceText={wizardSeed.sourceText}
+            initialName={wizardSeed.name}
+            initialDurationSec={wizardSeed.durationSec}
             onClose={() => setWizardOpen(false)}
             onCreateProject={(proj, autoRun) => {
               persistProject(proj);

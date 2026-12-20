@@ -78,11 +78,11 @@ function clampStr(val: string | null | undefined, maxLen: number): string | null
 }
 
 function sanitizeScenesForFirestore(scenes: ShortsScenePlan[]): ShortsScenePlan[] {
-  return (Array.isArray(scenes) ? scenes : []).slice(0, 8).map((sc, idx) => ({
+  return (Array.isArray(scenes) ? scenes : []).slice(0, 26).map((sc, idx) => ({
     id: String(sc.id || `sc_${idx + 1}`).slice(0, 64),
     order: typeof sc.order === "number" ? sc.order : idx + 1,
     title: String(sc.title || `Scene ${idx + 1}`).slice(0, 160),
-    narration: String(sc.narration || "").slice(0, 600),
+    narration: String(sc.narration || "").slice(0, 1200),
     durationSec: typeof sc.durationSec === "number" ? sc.durationSec : 6,
     startSec: typeof sc.startSec === "number" ? sc.startSec : idx * 6,
     endSec: typeof sc.endSec === "number" ? sc.endSec : (idx + 1) * 6,
@@ -554,7 +554,7 @@ function sanitizeProjectId(rawId: string): string {
 }
 
 function sanitizeProjectScenesForFirestore(scenes: Scene[]): Scene[] {
-  return (Array.isArray(scenes) ? scenes : []).slice(0, 24).map((sc, idx) => ({
+  return (Array.isArray(scenes) ? scenes : []).slice(0, 50).map((sc, idx) => ({
     id: String(sc.id || `scene_${idx + 1}`).slice(0, 64),
     order: typeof sc.order === "number" ? sc.order : idx + 1,
     title: String(sc.title || `Scene ${idx + 1}`).slice(0, 160),
@@ -595,7 +595,7 @@ function sanitizeProjectScenesForFirestore(scenes: Scene[]): Scene[] {
 }
 
 function sanitizeCaptionsForFirestore(captions: CaptionCue[]): CaptionCue[] {
-  return (Array.isArray(captions) ? captions : []).slice(0, 120).map((c, idx) => ({
+  return (Array.isArray(captions) ? captions : []).slice(0, 450).map((c, idx) => ({
     id: String(c.id || `cap_${idx + 1}`).slice(0, 64),
     sceneId: String(c.sceneId || "").slice(0, 64),
     startSec: typeof c.startSec === "number" ? c.startSec : 0,

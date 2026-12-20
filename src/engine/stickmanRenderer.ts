@@ -1285,11 +1285,11 @@ function drawCaptionOverlay(
 
   const isPortrait = height > width;
   const fontSize = isPortrait
-    ? Math.round(width * 0.044)
+    ? Math.round(width * 0.05)
     : Math.round(height * 0.048);
-  // Keep 9:16 captions cleanly above the bottom 22% YouTube Shorts / Reels UI chrome
-  const yCenter = isPortrait ? height * 0.752 : height * 0.88;
-  const maxWidth = isPortrait ? width * 0.78 : width * 0.84;
+  // Keep 9:16 mobile captions large, high-contrast, centered away from edges & above bottom 24% UI chrome
+  const yCenter = isPortrait ? height * 0.742 : height * 0.88;
+  const maxWidth = isPortrait ? width * 0.72 : width * 0.84;
 
   ctx.save();
   ctx.font = `700 ${fontSize}px 'Outfit', 'Plus Jakarta Sans', sans-serif`;
@@ -1313,19 +1313,19 @@ function drawCaptionOverlay(
 
   const lineHeight = fontSize * 1.28;
   const totalH = lines.length * lineHeight;
-  const boxPadX = 24;
-  const boxPadY = 14;
+  const boxPadX = 28;
+  const boxPadY = 16;
   const widest = Math.max(...lines.map((l) => ctx.measureText(l).width));
 
   if (captionStyle === "bold_educational" || captionStyle === "word_highlight") {
-    ctx.fillStyle = "rgba(15, 23, 42, 0.88)";
+    ctx.fillStyle = "rgba(15, 23, 42, 0.94)";
     drawRoundedRect(
       ctx,
       width / 2 - widest / 2 - boxPadX,
       yCenter - totalH / 2 - boxPadY,
       widest + boxPadX * 2,
       totalH + boxPadY * 2,
-      14
+      16
     );
     ctx.fill();
   }
@@ -1445,18 +1445,18 @@ export function renderProjectFrame(
 
   const isPortrait = height > width;
 
-  // Headline banner (portrait clears top Shorts/Reels UI)
+  // Headline banner (portrait clears top Shorts/Reels UI & stays centered inside mobile safe zone)
   const titleY = isPortrait ? height * 0.135 : height * 0.1;
   ctx.fillStyle = style.ink;
   ctx.font = `700 ${Math.round(
-    Math.min(width, height) * (isPortrait ? 0.046 : 0.048)
+    Math.min(width, height) * (isPortrait ? 0.049 : 0.048)
   )}px 'Outfit', sans-serif`;
   ctx.textAlign = "center";
   ctx.fillText(
     scene.headline || scene.title,
     width / 2,
     titleY,
-    isPortrait ? width * 0.8 : width * 0.88
+    isPortrait ? width * 0.74 : width * 0.88
   );
 
   // Subtle divider line
@@ -1480,10 +1480,10 @@ export function renderProjectFrame(
     scene.companionEmotion || (isCompanionSpeaking ? "confused" : "focused");
 
   if (isPortrait) {
-    // 9:16 Safe-Zone Composition: Diagram upper-mid, Dual-Host Stickmen side-by-side above caption safe zone
-    const diagX = width * 0.06;
+    // 9:16 Mobile-First Safe-Zone Composition: Diagram centered away from edges & right UI buttons, Dual-Host Stickmen above caption safe zone
+    const diagX = width * 0.08;
     const diagY = height * 0.172;
-    const diagW = width * 0.82;
+    const diagW = width * 0.76;
     const diagH = height * 0.305;
 
     drawSceneVisuals(
