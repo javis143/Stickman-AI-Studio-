@@ -593,28 +593,49 @@ export function ShortsStudio({
           setCloudSavedCount(0);
         }
 
+        const fetchWithRetry = async (
+          url: string,
+          init: RequestInit
+        ): Promise<Response> => {
+          try {
+            return await fetch(url, init);
+          } catch (fetchErr) {
+            await new Promise((r) => setTimeout(r, 900));
+            return await fetch(url, init);
+          }
+        };
+
         let latestState: ShortsDashboardState | null = null;
         if (
           cloudShorts.length > 0 ||
           cloudSchedule ||
           vaultSummaries.length > 0
         ) {
-          const syncRes = await fetch("/api/shorts/sync-saved", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              shorts: cloudShorts,
-              schedule: cloudSchedule,
-              vaultSummaries,
-            }),
-          });
-          if (syncRes.ok) {
-            latestState = (await syncRes.json()) as ShortsDashboardState;
+          try {
+            const syncRes = await fetchWithRetry("/api/shorts/sync-saved", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                shorts: cloudShorts,
+                schedule: cloudSchedule,
+                vaultSummaries,
+              }),
+            });
+            if (syncRes.ok) {
+              latestState = (await syncRes.json()) as ShortsDashboardState;
+            }
+          } catch (syncFetchErr) {
+            console.warn(
+              "Transient error syncing saved Shorts to server; retrying state read:",
+              syncFetchErr
+            );
           }
         }
 
         if (!latestState) {
-          const res = await fetch("/api/shorts/state", { cache: "no-store" });
+          const res = await fetchWithRetry("/api/shorts/state", {
+            cache: "no-store",
+          });
           if (res.ok) {
             latestState = (await res.json()) as ShortsDashboardState;
           }
@@ -659,6 +680,9 @@ export function ShortsStudio({
           }
         }
       } catch (err) {
+        const isTransientNetworkError =
+          err instanceof TypeError &&
+          /failed to fetch|networkerror|load failed/i.test(err.message);
         if (isFirestoreOfflineError(err)) {
           cloudOfflineUntilRef.current = Date.now() + 60_000;
           console.warn(
@@ -667,6 +691,15 @@ export function ShortsStudio({
           if (showNotice) {
             setError(
               "Cloud Firestore could not be reached from your current network. Generated videos remain safely saved on the server and in your local Video Vault."
+            );
+          }
+        } else if (isTransientNetworkError) {
+          console.warn(
+            "Temporary connection drop while loading saved Shorts library; will retry automatically."
+          );
+          if (showNotice) {
+            setError(
+              "Server is briefly reconnecting. Please wait a second and try syncing again."
             );
           }
         } else {

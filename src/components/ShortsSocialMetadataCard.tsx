@@ -6,14 +6,17 @@ import {
   ExternalLink,
   FileVideo,
   Hash,
+  Link2,
   Loader2,
   MessageSquareText,
   RefreshCw,
+  Send,
   Share2,
   Tag,
   TrendingUp,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useSocialAccounts, type SocialProvider } from "../contexts/SocialAccountsContext";
 import { SERIES_CONNECTIONS } from "../data/channelPlaybook";
 import type { ShortsVideoJob } from "../types/studio";
 import { downloadVideoOrAsset } from "../utils/download";
@@ -82,6 +85,7 @@ export function ShortsSocialMetadataCard({
   onDownloadMp4,
   downloadingKey,
 }: ShortsSocialMetadataCardProps) {
+  const { status: socialStatus, openModal: openSocialModal } = useSocialAccounts();
   const [liveVidIq, setLiveVidIq] = useState<VidIqLiveSeoData | null>(() =>
     readCachedVidIqSeo(job.videoNumber)
   );
@@ -90,6 +94,10 @@ export function ShortsSocialMetadataCard({
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [selectedCommentId, setSelectedCommentId] =
     useState<FirstCommentOption["id"]>("question");
+  const [publishingProvider, setPublishingProvider] =
+    useState<SocialProvider | null>(null);
+  const [publishMessage, setPublishMessage] = useState<string | null>(null);
+  const [publishError, setPublishError] = useState<string | null>(null);
 
   const activeRequestVideoRef = useRef<number>(job.videoNumber);
   const abortControllerRef = useRef<AbortController | null>(null);
@@ -164,6 +172,8 @@ export function ShortsSocialMetadataCard({
     const cached = readCachedVidIqSeo(job.videoNumber);
     setLiveVidIq(cached);
     setTrendError(null);
+    setPublishMessage(null);
+    setPublishError(null);
 
     if (!cached) {
       fetchVidIqTrends(false);
@@ -200,6 +210,83 @@ export function ShortsSocialMetadataCard({
       onDownloadMp4(job);
     } else if (job.mp4Url) {
       downloadVideoOrAsset(job.mp4Url, job.outputFilename).catch(() => {});
+    }
+  };
+
+  const isLocalBlobVideo = Boolean(job.mp4Url?.startsWith("blob:"));
+  const selectedFacebookPage = socialStatus.facebook.pages.find(
+    (p) => p.id === socialStatus.facebook.selectedPageId
+  );
+
+  const handlePublish = async (provider: SocialProvider) => {
+    if (!job.mp4Url) return;
+    const isConnected =
+      provider === "tiktok"
+        ? socialStatus.tiktok.connected
+        : socialStatus.facebook.connected;
+    if (!isConnected) {
+      openSocialModal();
+      return;
+    }
+    if (isLocalBlobVideo) {
+      setPublishMessage(null);
+      setPublishError(
+        "This video is stored in your browser Vault only. Download the MP4 to upload manually, or re-render it on the server for direct publishing."
+      );
+      return;
+    }
+
+    setPublishingProvider(provider);
+    setPublishMessage(null);
+    setPublishError(null);
+
+    try {
+      const endpoint =
+        provider === "tiktok"
+          ? "/api/social/publish/tiktok"
+          : "/api/social/publish/facebook";
+      const body =
+        provider === "tiktok"
+          ? {
+              mp4Url: job.mp4Url,
+              caption: metadata.description,
+            }
+          : {
+              mp4Url: job.mp4Url,
+              title: metadata.title,
+              description: metadata.description,
+              pageId: socialStatus.facebook.selectedPageId || undefined,
+            };
+
+      const res = await fetch(endpoint, {
+        method: "POST",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      const json = (await res.json()) as {
+        ok?: boolean;
+        message?: string;
+        error?: string;
+      };
+      if (!res.ok) {
+        throw new Error(
+          json.error ||
+            `Could not publish to ${provider === "tiktok" ? "TikTok" : "Facebook"}.`
+        );
+      }
+      setPublishMessage(
+        json.message ||
+          (provider === "tiktok"
+            ? "Sent to your TikTok inbox as a draft."
+            : "Published to your Facebook Page.")
+      );
+    } catch (err) {
+      setPublishError(
+        err instanceof Error ? err.message : "Direct publish failed."
+      );
+    } finally {
+      setPublishingProvider(null);
     }
   };
 
@@ -567,51 +654,131 @@ export function ShortsSocialMetadataCard({
         </div>
       )}
 
-      {/* Direct Video Download Alone Callout */}
+      {/* Direct Video Download Alone Callout & Connected Account Publishing */}
       {job.mp4Url && (
-        <div className="p-3.5 sm:p-4 bg-[#f8faf7] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div className="space-y-0.5 min-w-0">
-            <div className="flex items-center gap-1.5 text-xs font-semibold text-[#15803d]">
-              <FileVideo className="w-4 h-4 shrink-0" aria-hidden="true" />
-              <span>Download Video Alone (Single MP4 File)</span>
+        <>
+          <div className="p-3.5 sm:p-4 bg-[#f8faf7] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="space-y-0.5 min-w-0">
+              <div className="flex items-center gap-1.5 text-xs font-semibold text-[#15803d]">
+                <FileVideo className="w-4 h-4 shrink-0" aria-hidden="true" />
+                <span>Download Video Alone (Single MP4 File)</span>
+              </div>
+              <p className="text-[11px] text-[#6e737d] font-mono truncate">
+                {job.outputFilename} · {formatBytes(job.fileSizeBytes)} · No ZIP packaging
+              </p>
             </div>
-            <p className="text-[11px] text-[#6e737d] font-mono truncate">
-              {job.outputFilename} · {formatBytes(job.fileSizeBytes)} · No ZIP packaging
-            </p>
+
+            <div className="flex items-center gap-2 shrink-0">
+              <StudioButton
+                variant="accent"
+                size="sm"
+                loading={isDownloading}
+                icon={<Download className="w-3.5 h-3.5" aria-hidden="true" />}
+                onClick={handleTriggerDownload}
+              >
+                Download MP4 Alone
+              </StudioButton>
+
+              {job.mp4Url.startsWith("blob:") ? (
+                <a
+                  href={job.mp4Url}
+                  download={job.outputFilename}
+                  className="text-xs font-medium text-[#4a4e57] hover:text-[#121316] underline px-1 py-1"
+                  title="Save file directly to your phone downloads folder"
+                >
+                  Save to Phone
+                </a>
+              ) : (
+                <button
+                  type="button"
+                  onClick={handleTriggerDownload}
+                  className="text-xs font-medium text-[#4a4e57] hover:text-[#121316] underline px-1 py-1 cursor-pointer bg-transparent border-0"
+                  title="Save file directly to your phone downloads folder"
+                >
+                  Save to Phone
+                </button>
+              )}
+            </div>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
-            <StudioButton
-              variant="accent"
-              size="sm"
-              loading={isDownloading}
-              icon={<Download className="w-3.5 h-3.5" aria-hidden="true" />}
-              onClick={handleTriggerDownload}
-            >
-              Download MP4 Alone
-            </StudioButton>
-
-            {job.mp4Url.startsWith("blob:") ? (
-              <a
-                href={job.mp4Url}
-                download={job.outputFilename}
-                className="text-xs font-medium text-[#4a4e57] hover:text-[#121316] underline px-1 py-1"
-                title="Save file directly to your phone downloads folder"
-              >
-                Save to Phone
-              </a>
-            ) : (
+          <div className="p-3.5 sm:p-4 bg-white space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="space-y-0.5">
+                <div className="flex items-center gap-1.5 text-xs font-semibold text-[#121316]">
+                  <Send className="w-3.5 h-3.5 text-[#15803d]" aria-hidden="true" />
+                  <span>Publish to Connected Accounts</span>
+                </div>
+                <p className="text-[11px] text-[#6e737d]">
+                  Uses only the TikTok and Facebook accounts connected in your own browser session.
+                </p>
+              </div>
               <button
                 type="button"
-                onClick={handleTriggerDownload}
-                className="text-xs font-medium text-[#4a4e57] hover:text-[#121316] underline px-1 py-1 cursor-pointer bg-transparent border-0"
-                title="Save file directly to your phone downloads folder"
+                onClick={openSocialModal}
+                className="inline-flex items-center gap-1 text-[11px] font-medium text-[#15803d] hover:underline cursor-pointer bg-transparent border-0"
               >
-                Save to Phone
+                <Link2 className="w-3 h-3" aria-hidden="true" />
+                <span>Manage Accounts</span>
               </button>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <StudioButton
+                variant={socialStatus.tiktok.connected ? "primary" : "secondary"}
+                size="sm"
+                loading={publishingProvider === "tiktok"}
+                disabled={publishingProvider !== null || (socialStatus.tiktok.connected && isLocalBlobVideo)}
+                icon={<Send className="w-3.5 h-3.5" aria-hidden="true" />}
+                onClick={() => handlePublish("tiktok")}
+              >
+                {socialStatus.tiktok.connected
+                  ? "Send to TikTok Draft"
+                  : "Connect TikTok"}
+              </StudioButton>
+
+              <StudioButton
+                variant={socialStatus.facebook.connected ? "primary" : "secondary"}
+                size="sm"
+                loading={publishingProvider === "facebook"}
+                disabled={publishingProvider !== null || (socialStatus.facebook.connected && isLocalBlobVideo)}
+                icon={<Send className="w-3.5 h-3.5" aria-hidden="true" />}
+                onClick={() => handlePublish("facebook")}
+              >
+                {socialStatus.facebook.connected
+                  ? selectedFacebookPage
+                    ? `Post to ${selectedFacebookPage.name}`
+                    : "Post to Facebook Page"
+                  : "Connect Facebook"}
+              </StudioButton>
+            </div>
+
+            {isLocalBlobVideo && (socialStatus.tiktok.connected || socialStatus.facebook.connected) && (
+              <p className="text-[11px] text-[#92400e] bg-[#fffbeb] border border-[#fde68a] rounded-lg px-2.5 py-1.5">
+                This video is saved in your browser Vault only. Download the MP4 to upload manually, or re-render it on the server for direct posting.
+              </p>
+            )}
+
+            {publishMessage && (
+              <div
+                role="status"
+                className="flex items-start gap-1.5 text-[11px] text-[#166534] bg-[#f4fbf6] border border-[#bbf7d0] rounded-lg px-2.5 py-2"
+              >
+                <Check className="w-3.5 h-3.5 shrink-0 mt-0.5" aria-hidden="true" />
+                <span>{publishMessage}</span>
+              </div>
+            )}
+
+            {publishError && (
+              <div
+                role="alert"
+                className="flex items-start gap-1.5 text-[11px] text-[#991b1b] bg-[#fef2f2] border border-[#fecaca] rounded-lg px-2.5 py-2"
+              >
+                <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" aria-hidden="true" />
+                <span>{publishError}</span>
+              </div>
             )}
           </div>
-        </div>
+        </>
       )}
     </div>
   );

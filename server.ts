@@ -1,5 +1,6 @@
 import { ThinkingLevel, Type } from "@google/genai";
 import { ZipArchive, type ArchiverError } from "archiver";
+import cookieParser from "cookie-parser";
 import dotenv from "dotenv";
 import express from "express";
 import fs from "fs";
@@ -56,6 +57,7 @@ import {
   saveImageFile,
   writeJsonStore,
 } from "./server/storage.ts";
+import { registerSocialOAuthRoutes } from "./server/socialOAuthRoutes.ts";
 
 dotenv.config();
 
@@ -66,7 +68,161 @@ async function createApp() {
   ensureStorageDirs();
 
   const app = express();
+  // Trust Nginx reverse proxy so Secure; SameSite=None cookies are emitted over HTTPS
+  app.set("trust proxy", 1);
   app.use(express.json({ limit: "35mb" }));
+  app.use(cookieParser());
+
+  // Multi-user TikTok & Facebook OAuth 2.0 and publishing proxy routes
+  registerSocialOAuthRoutes(app);
+
+  // Public legal pages required for TikTok & Meta OAuth developer registration
+  app.get(["/privacy", "/privacy/"], (_req, res) => {
+    res
+      .type("html")
+      .send(`<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Privacy Policy — 2BigExplainer (Signal Studio)</title>
+    <style>
+      body { font-family: system-ui, -apple-system, sans-serif; line-height: 1.65; color: #121316; background: #fafaf8; margin: 0; padding: 32px 20px; }
+      main { max-width: 720px; margin: 0 auto; background: #fff; border: 1px solid #e3e4df; border-radius: 12px; padding: 32px; }
+      h1 { font-size: 24px; margin: 0 0 8px; }
+      h2 { font-size: 16px; margin: 24px 0 8px; }
+      p, li { font-size: 14px; color: #33363d; }
+      .meta { font-size: 12px; color: #6e737d; margin-bottom: 24px; }
+      a { color: #15803d; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Privacy Policy</h1>
+      <p class="meta">2BigExplainer (Signal Studio) · Last updated: December 20, 2026</p>
+      <p>2BigExplainer helps creators produce educational videos and optionally publish them to their own TikTok drafts or Facebook Pages.</p>
+      <h2>Information We Access</h2>
+      <ul>
+        <li><strong>TikTok:</strong> Basic profile information (display name, username, avatar) and permission to upload videos you explicitly choose as drafts to your own TikTok account.</li>
+        <li><strong>Facebook Pages:</strong> Basic profile information, the list of Facebook Pages you manage, and permission to publish videos you explicitly choose to your selected Page.</li>
+      </ul>
+      <h2>How Data Is Stored &amp; Protected</h2>
+      <ul>
+        <li>OAuth access tokens are stored strictly on the server inside an isolated, private session linked only to your browser cookie.</li>
+        <li>Tokens are never exposed to other users, never sold, and never shared with third parties.</li>
+        <li>You may disconnect TikTok or Facebook at any time from the <strong>Accounts</strong> panel inside the app, which immediately deletes your stored tokens for that session.</li>
+      </ul>
+      <h2>Data Deletion Requests</h2>
+      <p>To request removal of any session or account data, contact <a href="mailto:chimangwejavis1@gmail.com">chimangwejavis1@gmail.com</a>.</p>
+      <p><a href="/">Back to 2BigExplainer</a> · <a href="/terms">Terms of Service</a></p>
+    </main>
+  </body>
+</html>`);
+  });
+
+  app.get(
+    ["/terms", "/terms/", "/terms-and-conditions", "/terms-and-conditions/", "/terms-of-service", "/terms-of-service/"],
+    (_req, res) => {
+      res
+        .type("html")
+        .send(`<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Terms and Conditions of Service — 2BigExplainer (Signal Studio)</title>
+    <style>
+      * { box-sizing: border-box; }
+      body { font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; line-height: 1.65; color: #121316; background: #fafaf8; margin: 0; padding: 32px 16px 56px; }
+      main { max-width: 780px; margin: 0 auto; background: #fff; border: 1px solid #e3e4df; border-radius: 14px; padding: 36px 32px; }
+      .eyebrow { font-size: 12px; font-weight: 600; color: #15803d; letter-spacing: 0.04em; text-transform: uppercase; margin: 0 0 8px; }
+      h1 { font-size: 28px; line-height: 1.25; margin: 0 0 8px; color: #121316; }
+      h2 { font-size: 17px; margin: 28px 0 10px; color: #121316; padding-top: 16px; border-top: 1px solid #f1f2ef; }
+      h2.first { border-top: none; padding-top: 0; }
+      p, li { font-size: 14px; color: #33363d; margin: 0 0 10px; }
+      ul { padding-left: 20px; margin: 0 0 12px; }
+      .meta { font-size: 13px; color: #6e737d; margin-bottom: 24px; }
+      .notice { background: #f4fbf6; border: 1px solid #bbf7d0; border-radius: 10px; padding: 14px 16px; font-size: 13px; color: #166534; margin-bottom: 20px; }
+      .footer { margin-top: 32px; padding-top: 18px; border-top: 1px solid #e3e4df; display: flex; flex-wrap: wrap; gap: 16px; font-size: 13px; }
+      a { color: #15803d; text-decoration: none; font-weight: 500; }
+      a:hover { text-decoration: underline; }
+      @media (max-width: 600px) { main { padding: 24px 20px; } h1 { font-size: 23px; } }
+    </style>
+  </head>
+  <body>
+    <main>
+      <p class="eyebrow">Legal Agreement</p>
+      <h1>Terms and Conditions of Service</h1>
+      <p class="meta"><strong>2BigExplainer (Signal Studio)</strong> · Effective Date: December 20, 2026</p>
+
+      <div class="notice">
+        Please read these Terms and Conditions of Service carefully before using 2BigExplainer or connecting your TikTok or Facebook accounts. By accessing or using the service, you agree to be bound by these terms.
+      </div>
+
+      <h2 class="first">1. Acceptance of Terms</h2>
+      <p>These Terms and Conditions of Service (&ldquo;Terms&rdquo;) govern your access to and use of 2BigExplainer (Signal Studio), a web-based studio for creating, managing, downloading, and optionally publishing educational video content to third-party platforms such as TikTok and Facebook Pages.</p>
+
+      <h2>2. Eligibility</h2>
+      <p>You must be at least 13 years old (or the minimum age required in your country to hold a TikTok, Facebook, or Google account) to use this service. If you use the service on behalf of a team, brand, or organization, you confirm that you have authority to bind that entity to these Terms.</p>
+
+      <h2>3. Accounts &amp; Connected Social Platforms</h2>
+      <ul>
+        <li>You may optionally connect your own <strong>TikTok</strong> account and/or <strong>Facebook Pages</strong> through official OAuth sign-in flows.</li>
+        <li>You may only connect accounts and Pages that you own or have explicit permission to manage.</li>
+        <li>Each user&rsquo;s social account credentials and access tokens are kept strictly inside their own private, isolated server-side session and are never shared with other users.</li>
+        <li>You are responsible for keeping your device and browser session secure and may disconnect your TikTok or Facebook account at any time inside the <strong>Accounts</strong> panel.</li>
+      </ul>
+
+      <h2>4. Third-Party Platform Terms</h2>
+      <p>When you choose to upload or publish a video using our integrations, your content and activity are also governed by the applicable third-party platform rules:</p>
+      <ul>
+        <li><strong>TikTok:</strong> You agree to comply with TikTok&rsquo;s Terms of Service, Community Guidelines, and Content Posting rules. Videos sent to TikTok are uploaded as drafts to your own TikTok inbox for your review before posting.</li>
+        <li><strong>Facebook / Meta:</strong> You agree to comply with Meta&rsquo;s Terms of Service, Community Standards, and Page Policies when publishing videos to a selected Facebook Page.</li>
+      </ul>
+
+      <h2>5. User Content &amp; Ownership</h2>
+      <ul>
+        <li>You retain full ownership of any original scripts, media, audio, captions, and videos you create, upload, or export using 2BigExplainer.</li>
+        <li>You grant us only the limited technical permission needed to process, render, store temporarily, and transmit your video to TikTok or Facebook when you explicitly click a publish or upload button.</li>
+        <li>You are solely responsible for ensuring you have the rights and licenses to all images, voiceovers, music, trademarks, and text included in your videos.</li>
+      </ul>
+
+      <h2>6. Acceptable Use</h2>
+      <p>You agree not to use 2BigExplainer to:</p>
+      <ul>
+        <li>Upload, generate, or publish unlawful, fraudulent, defamatory, hateful, sexually explicit, or harmful content.</li>
+        <li>Infringe any copyright, trademark, privacy right, or other intellectual property right.</li>
+        <li>Attempt to bypass security controls, access another user&rsquo;s session or tokens, probe the server, or abuse third-party APIs (including spam posting).</li>
+        <li>Impersonate another person, creator, or organization.</li>
+      </ul>
+
+      <h2>7. Privacy</h2>
+      <p>Your use of 2BigExplainer is also governed by our <a href="/privacy">Privacy Policy</a>, which explains how OAuth tokens and session information are handled, stored, and deleted when you disconnect an account.</p>
+
+      <h2>8. Service Availability &amp; Changes</h2>
+      <p>We may update, suspend, or discontinue features of 2BigExplainer (including third-party integrations affected by API changes at TikTok or Meta) at any time without prior notice. We do not guarantee uninterrupted, error-free availability or specific reach, views, or monetization results on any social platform.</p>
+
+      <h2>9. Disclaimers &amp; Limitation of Liability</h2>
+      <p>2BigExplainer is provided on an &ldquo;as is&rdquo; and &ldquo;as available&rdquo; basis without warranties of any kind, express or implied. To the fullest extent permitted by law, 2BigExplainer and its operator shall not be liable for any indirect, incidental, special, consequential, or punitive damages, or for any loss of data, account restrictions, or platform penalties resulting from your use of the service or content you choose to publish.</p>
+
+      <h2>10. Termination &amp; Disconnection</h2>
+      <p>You may stop using 2BigExplainer and disconnect all linked social accounts at any time through the <strong>Accounts</strong> dialog. We reserve the right to suspend or restrict access if these Terms or applicable platform policies are violated.</p>
+
+      <h2>11. Updates to These Terms</h2>
+      <p>We may revise these Terms from time to time by updating this page and the effective date above. Continued use of the service after an update means you accept the revised Terms.</p>
+
+      <h2>12. Contact Information</h2>
+      <p>If you have questions about these Terms and Conditions of Service or want to request deletion of your session data, please contact us at <a href="mailto:chimangwejavis1@gmail.com">chimangwejavis1@gmail.com</a>.</p>
+
+      <div class="footer">
+        <a href="/">← Back to 2BigExplainer</a>
+        <a href="/privacy">Privacy Policy</a>
+      </div>
+    </main>
+  </body>
+</html>`);
+    }
+  );
 
   // Serve persisted audio & rendered MP4 files
   app.use("/storage", express.static(STORAGE_ROOT));

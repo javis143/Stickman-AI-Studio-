@@ -2,6 +2,7 @@ import { createRoot } from "react-dom/client";
 import App from "./App.tsx";
 import { ErrorBoundary } from "./components/ErrorBoundary.tsx";
 import { FirebaseProvider } from "./contexts/FirebaseContext.tsx";
+import { SocialAccountsProvider } from "./contexts/SocialAccountsContext.tsx";
 import "./index.css";
 
 window.addEventListener(
@@ -24,7 +25,9 @@ window.addEventListener(
 createRoot(document.getElementById("root")!).render(
   <ErrorBoundary>
     <FirebaseProvider>
-      <App />
+      <SocialAccountsProvider>
+        <App />
+      </SocialAccountsProvider>
     </FirebaseProvider>
   </ErrorBoundary>
 );

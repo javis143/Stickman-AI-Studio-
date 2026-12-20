@@ -3,6 +3,7 @@ import {
   Clapperboard,
   Cloud,
   FolderKanban,
+  Link2,
   LogIn,
   LogOut,
   Plus,
@@ -10,6 +11,7 @@ import {
   UserRound,
 } from "lucide-react";
 import { useFirebaseAuth } from "../contexts/FirebaseContext";
+import { useSocialAccounts } from "../contexts/SocialAccountsContext";
 import type { AppSection } from "../types/studio";
 
 interface TopNavProps {
@@ -37,6 +39,7 @@ export function TopNav({
   onNewProject,
 }: TopNavProps) {
   const { user, authReady, authBusy, signIn, signOut } = useFirebaseAuth();
+  const { connectedCount, openModal } = useSocialAccounts();
 
   return (
     <>
@@ -81,7 +84,28 @@ export function TopNav({
             })}
           </nav>
 
-          <div className="flex items-center gap-3 shrink-0">
+          <div className="flex items-center gap-2 sm:gap-3 shrink-0">
+            <button
+              type="button"
+              onClick={openModal}
+              title={
+                connectedCount > 0
+                  ? `${connectedCount} social account${connectedCount > 1 ? "s" : ""} connected — Manage TikTok & Facebook`
+                  : "Connect your own TikTok and Facebook Page accounts"
+              }
+              aria-label="Connect TikTok and Facebook accounts"
+              className="relative min-h-[36px] inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold text-[#4a4e57] hover:text-[#121316] hover:bg-[#f1f2ef] rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Link2 className="w-3.5 h-3.5 text-[#15803d]" aria-hidden="true" />
+              <span className="hidden sm:inline">Accounts</span>
+              {connectedCount > 0 && (
+                <span
+                  aria-hidden="true"
+                  className="w-2 h-2 rounded-full bg-[#15803d]"
+                />
+              )}
+            </button>
+
             {authReady &&
               (user ? (
                 <div

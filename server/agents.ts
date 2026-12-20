@@ -2558,15 +2558,21 @@ Return JSON with:
 5. "trendingKeywords": Array of 6 high-search keyword tags (without #) suitable for VidIQ/YouTube tag boxes.
 6. "searchInsight": One sentence summarizing what is trending for this keyword cluster right now.`;
 
-  const runSeoInteraction = async (useStructuredSchema: boolean) =>
+  const runSeoInteraction = async (
+    model: string,
+    useStructuredSchema: boolean,
+    timeoutMs = 35000
+  ) =>
     runWithAiPool(
       (ai) =>
         ai.interactions.create({
-          model: "gemini-4-hydrogen",
+          model,
           input: userPrompt,
           system_instruction: systemInstruction,
           tools: [{ type: "google_search" }],
-          generation_config: { thinking_level: "low" },
+          ...(model === "gemini-4-hydrogen"
+            ? { generation_config: { thinking_level: "low" } }
+            : {}),
           ...(useStructuredSchema
             ? {
                 response_format: {
@@ -2581,21 +2587,25 @@ Return JSON with:
       {
         agentRole: "researcher",
         taskLabel: `VidIQ SEO #${params.videoNumber}: ${params.topic.slice(0, 32)}`,
-        modelName: "gemini-4-hydrogen",
-        maxAttempts: 2,
-        timeoutMs: 25000,
+        modelName: model,
+        maxAttempts: model === "gemini-4-hydrogen" ? 1 : 2,
+        timeoutMs,
       }
     );
 
   let interaction;
   try {
-    interaction = await runSeoInteraction(true);
+    interaction = await runSeoInteraction("gemini-4-hydrogen", true, 35000);
   } catch (err) {
     const msg = err instanceof Error ? err.message.toLowerCase() : "";
     if (msg.includes("400") || msg.includes("invalid_argument") || msg.includes("response_format")) {
-      interaction = await runSeoInteraction(false);
+      interaction = await runSeoInteraction("gemini-4-hydrogen", false, 35000);
     } else {
-      throw err;
+      try {
+        interaction = await runSeoInteraction("gemini-3.1-flash-lite", true, 35000);
+      } catch {
+        interaction = await runSeoInteraction("gemini-3.1-flash-lite", false, 35000);
+      }
     }
   }
 

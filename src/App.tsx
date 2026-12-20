@@ -1,5 +1,7 @@
 import { Suspense, lazy, useCallback, useEffect, useRef, useState } from "react";
+import { LegalPage } from "./components/LegalPage";
 import { ShortsStudio } from "./components/ShortsStudio";
+import { SocialAccountsModal } from "./components/SocialAccountsModal";
 import { TopNav } from "./components/TopNav";
 
 const CharacterStudio = lazy(() =>
@@ -140,9 +142,29 @@ function firestoreDocToProject(
   };
 }
 
+function getLegalPageFromPath(pathname: string): "terms" | "privacy" | null {
+  const normalized = pathname.toLowerCase().replace(/\/+$/, "") || "/";
+  if (
+    normalized === "/terms" ||
+    normalized === "/terms-and-conditions" ||
+    normalized === "/terms-of-service"
+  ) {
+    return "terms";
+  }
+  if (normalized === "/privacy" || normalized === "/privacy-policy") {
+    return "privacy";
+  }
+  return null;
+}
+
 export default function App() {
   const { user, authReady } = useFirebaseAuth();
   const [activeSection, setActiveSection] = useState<AppSection>("shorts");
+  const [legalPage, setLegalPage] = useState<"terms" | "privacy" | null>(() =>
+    typeof window !== "undefined"
+      ? getLegalPageFromPath(window.location.pathname)
+      : null
+  );
   const [projects, setProjects] = useState<Project[]>([]);
   const [characters, setCharacters] =
     useState<StickmanCharacter[]>(DEFAULT_CHARACTERS);
@@ -157,6 +179,25 @@ export default function App() {
   }>({});
   const [autoTriggerProduction, setAutoTriggerProduction] = useState(false);
   const [loaded, setLoaded] = useState(false);
+
+  const openLegalPage = useCallback((page: "terms" | "privacy" | null) => {
+    setLegalPage(page);
+    if (typeof window !== "undefined") {
+      const target = page ? `/${page}` : "/";
+      if (window.location.pathname !== target) {
+        window.history.pushState({}, "", target);
+      }
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    }
+  }, []);
+
+  useEffect(() => {
+    const onPopState = () => {
+      setLegalPage(getLegalPageFromPath(window.location.pathname));
+    };
+    window.addEventListener("popstate", onPopState);
+    return () => window.removeEventListener("popstate", onPopState);
+  }, []);
 
   const projectsRef = useRef<Project[]>([]);
   const didHydrateProjectsUidRef = useRef<string | null>(null);
@@ -498,8 +539,12 @@ export default function App() {
 
       <TopNav
         activeSection={activeSection}
-        onSelectSection={setActiveSection}
+        onSelectSection={(section) => {
+          openLegalPage(null);
+          setActiveSection(section);
+        }}
         onNewProject={() => {
+          openLegalPage(null);
           setWizardSeed({});
           setWizardOpen(true);
         }}
@@ -509,7 +554,13 @@ export default function App() {
         id="studio-main"
         className="flex-1 max-w-[1440px] w-full mx-auto px-3.5 sm:px-6 lg:px-8 pt-4 sm:pt-6 pb-20 md:pb-10"
       >
-        {!loaded ? (
+        {legalPage ? (
+          <LegalPage
+            page={legalPage}
+            onBack={() => openLegalPage(null)}
+            onSwitchPage={(next) => openLegalPage(next)}
+          />
+        ) : !loaded ? (
           <div className="py-20 text-center text-sm text-[#6e737d]">
             Loading JAVI Shorts Studio…
           </div>
@@ -626,6 +677,36 @@ export default function App() {
           />
         </Suspense>
       )}
+
+      <footer className="border-t border-[#e3e4df] bg-white mb-14 md:mb-0">
+        <div className="max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8 py-4 flex flex-wrap items-center justify-between gap-3 text-xs text-[#6e737d]">
+          <span>2BigExplainer (Signal Studio)</span>
+          <div className="flex flex-wrap items-center gap-4">
+            <button
+              type="button"
+              onClick={() => openLegalPage("terms")}
+              className="hover:text-[#15803d] hover:underline font-medium cursor-pointer bg-transparent border-0 p-0"
+            >
+              Terms &amp; Conditions of Service
+            </button>
+            <button
+              type="button"
+              onClick={() => openLegalPage("privacy")}
+              className="hover:text-[#15803d] hover:underline font-medium cursor-pointer bg-transparent border-0 p-0"
+            >
+              Privacy Policy
+            </button>
+            <a
+              href="mailto:chimangwejavis1@gmail.com"
+              className="hover:text-[#15803d] hover:underline"
+            >
+              chimangwejavis1@gmail.com
+            </a>
+          </div>
+        </div>
+      </footer>
+
+      <SocialAccountsModal />
     </div>
   );
 }
